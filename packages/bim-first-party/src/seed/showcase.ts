@@ -161,6 +161,7 @@ import { siteLight } from "./showcase-lighting";
 import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
 import { appendShowcasePrecastDetails } from "./showcase-precast-details";
+import { showcaseAssetBasisPlate } from "./showcase-asset-basis";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseSpaceRegionReview } from "./showcase-space-region";
 import { showcaseAcoustics } from "./showcase-acoustics";
@@ -1141,7 +1142,8 @@ function buildShowcase(modelId: string): ModelState {
       kind: "architecture.stair",
       elementId: "stair-main",
       levelId: "L1",
-      placement: { kind: "line", start: pt(31.8 * FT, 15.2 * FT), end: pt(31.8 * FT, 24.386 * FT) },
+      // The first layout misses the opening by 100 mm. Align the saved stair below.
+      placement: { kind: "line", start: pt(31.8 * FT, 15.2 * FT + 100), end: pt(31.8 * FT, 24.386 * FT + 100) },
       size: { widthMm: Math.round(3.0 * FT) },
       values: {
         "architecture.arrival_slab": "slab-l2-main",
@@ -1151,6 +1153,15 @@ function buildShowcase(modelId: string): ModelState {
         "architecture.landing_depth_mm": Math.round(3.0 * FT),
         "architecture.well_gap_mm": Math.round(0.5 * FT),
         "material.id": "architecture.wood_oak",
+      },
+    },
+    {
+      type: "set_element_placement",
+      elementId: "stair-main",
+      placement: {
+        kind: "line", levelId: "L1",
+        start: pt(31.8 * FT, 15.2 * FT), end: pt(31.8 * FT, 24.386 * FT),
+        startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom",
       },
     },
 
@@ -3324,7 +3335,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "create_text_note", itemId: "note-a102-stair-arrival", ownerId: "view-plan-l2",
       at: pt(39 * FT, 10.1 * FT), width: 65, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: "STAIR 1 • LEVEL 2", bold: true }] },
+        { runs: [{ text: "STAIR 1 • MOVED 100 mm SOUTH", bold: true }] },
         { runs: [{ text: "Keep the south edge of the opening flush across the full exit width." }] },
       ],
       leaders: [{ to: pt(28.3 * FT, 15.2 * FT) }],
@@ -7246,6 +7257,7 @@ function buildShowcase(modelId: string): ModelState {
     }))),
     ...sourceIntakeShowcaseCommands(),
     ...showcaseDeliverableMatrix(m),
+    ...showcaseAssetBasisPlate(),
     ...actionReviewShowcaseCommands(),
     ...branchCloseShowcaseCommands(),
     ...branchMergeIntoShowcaseCommands(),

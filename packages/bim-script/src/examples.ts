@@ -154,6 +154,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["lint", "checks", "rules", "rule settings", "severity", "parameters", "project standard", "firm standard", "configure rules"],
   },
   {
+    name: "asset-generation",
+    title: "One design basis for two different assets",
+    builds: "A synthetic growing hall and transfer depot from one generator. Verify grids, elevations, grades, cross sections and reference-only omissions before authoring model geometry.",
+    topics: ["parametric generation", "asset basis", "grid", "envelope", "section", "slope"],
+  },
+  {
     name: "grid-dimension-chains",
     title: "Grid dimension strings on a framing plan",
     builds: "A 330 ft precast parking deck grid (twelve numbered lines 30 ft apart, four lettered lines 60 ft apart) on a 1/16 in = 1 ft framing plan. Bay strings run along the top and down the left just inside the grid bubbles, each with its overall dimension further out, and a twelve-point drafting.dimension string runs along the bottom. Every dimension follows its grid lines.",
@@ -661,6 +667,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
   },
   {
+    name: "floor-finish-coverage",
+    title: "Check floor finish coverage",
+    builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",
+    fixture: "showcase",
+    topics: ["floor finish", "coverage", "finish zone", "uncovered area", "flooring gaps", "exclusions"],
+  },
+  {
     name: "rafter-insulation",
     title: "Insulate one rafter bay",
     builds: "Places a 600 × 2000 mm field between two parallel rafters. Its 160 mm thickness perpendicular to the roof gives 0.192 m³. Set resize to change it to 120 mm.",
@@ -695,6 +708,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check a stair at its upper slab",
     builds: "Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.",
     topics: ["stair", "arrival", "slab", "opening", "junctions", "coordination"],
+  },
+  {
+    name: "stair-move",
+    title: "Stair move",
+    builds: "Moves a stair and a polyline railing with set_element_placement, then reads back the same ids, width, risers, group, phase and railing shape.",
+    topics: ["stair", "railing", "move", "move a railing", "move a stair", "stair run", "railing path", "add-on placement", "set_element_placement", "placement", "group", "phase"],
   },
   {
     name: "building-code-review",

@@ -868,6 +868,7 @@ describe("createShowcaseDemoModel", () => {
       "G-025",
       "G-026",
       "G-027",
+      "G-057",
       "G-058",
       "G-439",
       "G-700",
@@ -944,6 +945,8 @@ describe("createShowcaseDemoModel", () => {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
       if (sh.number === "G-058") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
+      } else if (sh.number === "G-057") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
       } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152" || sh.number === "G-905") {
@@ -1027,6 +1030,14 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("D-01 reserved-disabled, D-02 expected");
         expect(plainSvg).toContain("Project values copied: 0");
+      }
+      if (sh.number === "G-057") {
+        const plain = svg.replace(/\u00a0/g, " ");
+        expect(plain).toContain("Growing hall");
+        expect(plain).toContain("Transfer depot");
+        expect(plain).toContain("reference-only");
+        expect(plain).toContain("Far section elevation 2928 mm");
+        expect(plain).toContain("Far section elevation 3392.424 mm");
       }
       if (sh.number === "G-025") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);

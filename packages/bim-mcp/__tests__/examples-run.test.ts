@@ -14,7 +14,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { useShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
@@ -22,7 +22,7 @@ import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated"
 import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 import { starterModel } from "../src/cli";
 
-const freshShowcase = useShowcaseFixture();
+const freshShowcase = withShowcaseFixture();
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
 const EXAMPLE_CLI = resolve(__dirname, "../bin/mutinybim-example.mjs");
@@ -212,6 +212,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
     expect(result.steps).toBe(0);
     expect(result.report).toEqual([{ label: "Undo exercise", value: expect.objectContaining({ wallPresent: true, mine: [] }) }]);
+  }, 120_000);
+
+  it("floor-finish-coverage checks the saved pavers on Showcase A-101 without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["floor-finish-coverage"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.map(r => r.value)).toMatchObject([
+      { status: "pass", expectedArea: { value: 3 }, regions: [] },
+      { status: "fail", uncoveredArea: { kind: "area", value: 0.3 }, regions: [{ area: { value: 0.3 } }] },
+      { status: "pass", coveredArea: { value: expect.closeTo(2.7, 10) }, regions: [] },
+    ]);
   }, 120_000);
 
   it("beam-concrete-volume schedules plain beams' concrete: rectangles, a named section, and a blank for the unsized beam", async () => {
