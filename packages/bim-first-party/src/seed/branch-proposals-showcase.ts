@@ -5,7 +5,7 @@ import type { Command } from "@permitzip/bim-kernel";
  * stays in the Branch menu, marked "Merge proposed, awaiting approval", and
  * merged and closed branches stay listed with their state. The demo server
  * proposes this seeded branch for review so the menu shows the badge on a
- * real proposal; `branches.list(ctx)` reports the same proposal to scripts.
+ * real proposal. The standalone MCP host has its own proposal list.
  */
 export const SHOWCASE_PROPOSED_BRANCH = "Mechanical · West hall · Condensate and chilled water coordination";
 
@@ -40,7 +40,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
         paragraph("2. Its changes are not on Main yet: the branch stays open until a person approves the merge in the Checklist, under Merges."),
         paragraph("3. Merged and closed branches stay in the menu under Merged or closed, each with its state. No branch leaves the list without saying why."),
         paragraph("4. A branch another person or agent starts or proposes appears the next time the menu opens or the page regains focus; a branch you start shows at once."),
-        paragraph("5. Scripts read the same status: run the branch-proposals example. branches.list(ctx) gives each branch its proposal ({ id, state }, or null when none)."),
+        paragraph("5. Run branch-proposals to see what the script host knows. A standalone server sees only its own proposals. Check Merges in the editor for the full review list."),
       ],
     },
   ];

@@ -81,7 +81,8 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
   const others = state.status === 'ready' ? state.branches.filter((b) => !currentActions || b.modelId !== current?.modelId) : []
   const open = others.filter(isOpenBranch)
   const ended = others.filter((b) => !isOpenBranch(b))
-  const currentProposal = current ? proposals?.get(current.branchId) : undefined
+  const currentProposal = current && isOpenBranch(current) ? proposals?.get(current.branchId) : undefined
+  const waiting = current && branchStatusWords(current, currentProposal) === MERGE_PROPOSED_WORDS
   const row = (b: BranchRef) => {
     const proposal = isOpenBranch(b) ? proposals?.get(b.branchId) : undefined
     return (
@@ -106,7 +107,7 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
   return (
     <DropdownMenu {...(onOpenChange ? { onOpenChange } : {})}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-xs data-[branch]:bg-(--mutiny-subtle) data-[branch]:text-(--mutiny-accent)" data-branch={current ? 'active' : undefined} title={current?.name ?? 'Main'} aria-label={`Branch: ${current ? current.name : 'Main'}${currentProposal ? `, ${MERGE_PROPOSED_WORDS.toLowerCase()}` : ''}. Change branch`}>
+        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-xs data-[branch]:bg-(--mutiny-subtle) data-[branch]:text-(--mutiny-accent)" data-branch={current ? 'active' : undefined} title={current?.name ?? 'Main'} aria-label={`Branch: ${current ? current.name : 'Main'}${waiting ? `, ${MERGE_PROPOSED_WORDS.toLowerCase()}` : ''}. Change branch`}>
           <GitBranchIcon aria-hidden />
           <span className="min-w-0 max-w-44 truncate max-sm:hidden">{current ? current.name : 'Main'}</span>
           <ChevronDownIcon aria-hidden />

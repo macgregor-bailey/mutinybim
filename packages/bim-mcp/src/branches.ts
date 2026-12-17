@@ -301,7 +301,7 @@ export async function listSessionBranches(session: AgentSession): Promise<readon
  */
 export function toSliceBranchInfo(ref: BranchRef, proposals?: BranchProposalsRead): SliceBranchInfo {
   const found = proposals && branchAcceptsEdits(ref.state) ? proposals.waiting.find((p) => p.branchId === ref.branchId) : undefined;
-  const known = proposals !== undefined && (found !== undefined || proposals.complete || !branchAcceptsEdits(ref.state));
+  const known = !branchAcceptsEdits(ref.state) || found !== undefined || proposals?.complete;
   return {
     id: ref.branchId,
     name: ref.name,
@@ -310,6 +310,17 @@ export function toSliceBranchInfo(ref: BranchRef, proposals?: BranchProposalsRea
     parentId: ref.parentBranchId ?? null,
     ...(known ? { proposal: found ? { id: found.id, state: found.state } : null } : {}),
   };
+}
+
+/** Only the current list may disclose proposal metadata. A cached welcome does not grant that access. */
+export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals?: BranchProposalsRead) {
+  const byBranch = new Map(proposals?.waiting.map((p) => [p.branchId, p]));
+  const branches = visible.map((b) => {
+    const found = byBranch.get(b.branchId);
+    return toSliceBranchInfo(b, proposals && { waiting: found ? [found] : [], complete: proposals.complete });
+  });
+  const index = current ? visible.findIndex((b) => b.modelId === current.modelId) : -1;
+  return { branches, branch: current ? branches[index] ?? toSliceBranchInfo(current) : null };
 }
 
 /** Per-caller in-memory active branch map for standalone MCP servers. */
@@ -531,8 +542,10 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
   // Proposals made through this server, by branch model id: a standalone server has no proposal store of its
   // own, so it remembers what it proposed (one id per branch; proposing again refreshes it) until the branch ends.
   const proposed = new Map<string, { readonly id: string; readonly state: string }>();
-  return async (extra) => {
+  return async (extra, projectId) => {
     const key = callerBranchKey(extra);
+    // The same model/branch identifier can exist in unrelated projects on one host.
+    const scope = (ref: BranchRef) => JSON.stringify([projectId, ref.modelId]);
     return {
       async start({ session, name, fromVersion, from }) {
         if (!session.branchesAvailable()) {
@@ -618,7 +631,7 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
       async close({ session, target, reason }) {
         const result = await closeBranchSession({ session, target, ...(reason !== undefined ? { reason } : {}) });
         if (result.status !== "closed") return result;
-        proposed.delete(result.branch.modelId);
+        proposed.delete(scope(result.branch));
         const baseId = baseModelIdOf(session);
         if (store && store.get(key, baseId) === result.branch.branchId) {
           // The closed branch refuses edits; this thread's next script runs on Main.
@@ -651,8 +664,8 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
             return { status: "refused", message: preview.message };
           }
         }
-        const proposalId = proposed.get(current.modelId)?.id ?? randomUUID();
-        proposed.set(current.modelId, { id: proposalId, state: "open" });
+        const proposalId = proposed.get(scope(current))?.id ?? randomUUID();
+        proposed.set(scope(current), { id: proposalId, state: "open" });
         const note = summary ? ` (${summary})` : "";
         return {
           status: "proposed",
@@ -664,11 +677,11 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
       async proposals({ branches }) {
         const waiting: BranchProposalInfo[] = [];
         for (const ref of branches) {
-          const made = proposed.get(ref.modelId);
+          const made = proposed.get(scope(ref));
           if (!made) continue;
           // A branch that merged or closed elsewhere has no waiting proposal any more.
           if (branchAcceptsEdits(ref.state)) waiting.push({ branchId: ref.branchId, id: made.id, state: made.state });
-          else proposed.delete(ref.modelId);
+          else proposed.delete(scope(ref));
         }
         // Only the proposals made through this server: one made in the editor's review isn't seen here.
         return { waiting, complete: false };

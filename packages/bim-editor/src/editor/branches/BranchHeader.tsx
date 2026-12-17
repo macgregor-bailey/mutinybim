@@ -49,8 +49,7 @@ export interface BranchHeaderProps {
   /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
   readonly projectName?: string
   /**
-   * The project whose merge proposals mark branches "Merge proposed, awaiting approval" (absent: no badges). It also
-   * keeps the branch list on screen while the page reconnects or moves to another branch of the same model.
+   * The project whose merge proposals mark branches "Merge proposed, awaiting approval" (absent: no badges).
    */
   readonly projectId?: string
   /** Opens a branch's waiting merge proposal (Checklist › Merges). Absent: the badge shows without an action. */
@@ -72,6 +71,8 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
   return `${pathname}${search.size > 0 ? `?${search.toString()}` : ''}`
 }
 
+const NO_BRANCHES: readonly BranchRef[] = []
+
 /**
  * Standalone keeps routine branch actions in the picker. Conflicts and
  * ended branches always get a visible banner, even on narrow screens. Opening
@@ -81,15 +82,16 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
 export function BranchHeader({ channel, connected, canEdit, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, projectId, onReviewProposal, proposalsRefreshKey, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
   const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected, projectId)
-  const proposalsOn = state.status !== 'unavailable' && connected
-  const { proposals, reload: reloadProposals } = useBranchProposals(projectId, proposalsOn)
+  const canRefresh = state.status !== 'unavailable' && connected
+  const proposalsOn = state.status === 'ready' && !state.refreshError && connected
+  const { proposals, reload: reloadProposals } = useBranchProposals(projectId, proposalsOn, channel)
   // Another page or agent can start, propose, merge or close a branch: read both again when the person looks.
   const refresh = useCallback(() => {
     reload()
     reloadProposals()
   }, [reload, reloadProposals])
   useEffect(() => {
-    if (!proposalsOn) return
+    if (!canRefresh) return
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh()
     }
@@ -99,7 +101,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [proposalsOn, refresh])
+  }, [canRefresh, refresh])
   const [seenRefreshKey, setSeenRefreshKey] = useState(proposalsRefreshKey)
   if (proposalsRefreshKey !== seenRefreshKey) {
     setSeenRefreshKey(proposalsRefreshKey)
@@ -107,12 +109,16 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
   }
   const [mergingFrom, setMergingFrom] = useState<BranchRef | null>(null)
   useEffect(() => {
-    if (state.status === 'ready') onBranchesLoaded?.(state.branches)
+    onBranchesLoaded?.(state.status === 'ready' ? state.branches : NO_BRANCHES)
   }, [state, onBranchesLoaded])
   const welcomed = channel?.branch() ?? null
   // The listed record carries the parent (#1339); the session's own record may not.
-  const current = welcomed && state.status === 'ready' ? (state.branches.find((b) => b.branchId === welcomed.branchId) ?? welcomed) : welcomed
-  const listed = state.status === 'ready' ? state.branches : []
+  const listed = state.status === 'ready' ? state.branches : NO_BRANCHES
+  const entry = welcomed && listed.find((b) => b.modelId === welcomed.modelId)
+  // The socket may receive a terminal state before the list refresh finishes.
+  const current = welcomed && entry && !isOpenBranch(welcomed) && isOpenBranch(entry)
+    ? { ...entry, state: welcomed.state }
+    : entry ?? welcomed
   const parent = branchParent(current, listed)
   const currentProposal = current && isOpenBranch(current) ? proposals.get(current.branchId) : undefined
   // The session hears its own branch close or merge (branch_state): the list says so too.
@@ -207,7 +213,9 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
                 )}
               </>
             ) : null}
-            state={state}
+            state={state.status === 'ready' && current && entry && entry.state !== current.state
+              ? { ...state, branches: listed.map((b) => b === entry ? current : b) }
+              : state}
             proposals={proposals}
             {...(onReviewProposal ? { onReviewProposal } : {})}
             onOpenChange={(isOpen) => {

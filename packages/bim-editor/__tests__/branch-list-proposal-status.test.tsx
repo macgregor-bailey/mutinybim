@@ -215,12 +215,63 @@ describe('useBranches after this page starts a branch', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {})
     const server = serverChannel([PLAIN])
     let fail = false
-    const channel: BranchChannel = { ...server.channel, request: async (msg) => (fail && msg.type === 'branch_list' ? { type: 'request_refused', requestId: 'r', reason: 'The model server is restarting.' } : server.channel.request(msg)) }
+    const channel: BranchChannel = { ...server.channel, request: async (msg) => (fail && msg.type === 'branch_list' ? Promise.reject(new Error('The model server is restarting.')) : server.channel.request(msg)) }
     const { result } = renderHook(() => useBranches(channel, true, 'demo'))
     await waitFor(() => expect(result.current.state.status).toBe('ready'))
     fail = true
     act(() => result.current.reload())
     await waitFor(() => expect(result.current.state).toMatchObject({ status: 'ready', refreshError: 'The model server is restarting.' }))
     expect(result.current.state.status === 'ready' && result.current.state.branches.map((b) => b.name)).toEqual(['East hall condensate'])
+  })
+})
+
+describe('branch list ownership and live state', () => {
+  it('never reuses a previous connection or project as the new one loads', async () => {
+    const first = serverChannel([PLAIN])
+    const next = serverChannel([PROPOSED])
+    const { result, rerender } = renderHook(({ channel, scope }) => useBranches(channel, true, scope), { initialProps: { channel: first.channel, scope: 'demo' } })
+    await waitFor(() => expect(result.current.state.status).toBe('ready'))
+    next.holdLists(true)
+    rerender({ channel: next.channel, scope: 'demo' })
+    expect(result.current.state).toEqual({ status: 'loading' })
+    await act(async () => next.release())
+    await waitFor(() => expect(result.current.state).toEqual({ status: 'ready', branches: [PROPOSED] }))
+    rerender({ channel: next.channel, scope: 'other' })
+    expect(result.current.state).toEqual({ status: 'loading' })
+    await act(async () => next.release())
+  })
+
+  it('drops the last list on a server refusal', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    const server = serverChannel([PLAIN])
+    let denied = false
+    const channel: BranchChannel = { ...server.channel, request: async (msg) => denied ? { type: 'request_refused', requestId: 'r', reason: 'Access revoked' } : server.channel.request(msg) }
+    const { result } = renderHook(() => useBranches(channel, true, 'demo'))
+    await waitFor(() => expect(result.current.state.status).toBe('ready'))
+    denied = true
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current.state).toEqual({ status: 'error', message: 'Access revoked' }))
+  })
+
+  it('a live close notification wins over an earlier list and triggers a refresh', async () => {
+    const server = serverChannel([PROPOSED])
+    let current = PROPOSED
+    const channel = { ...server.channel, branch: () => current }
+    const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+    const header = () => <EditorHostProvider host={host}><TooltipProvider><BranchHeader channel={channel} connected canEdit revision={10} versions={[]} /></TooltipProvider></EditorHostProvider>
+    const { rerender } = render(header())
+    await act(async () => {})
+    const count = server.asked.length
+    current = { ...current, state: 'closed' }
+    rerender(header())
+    expect(screen.getByText(/This branch was closed/)).toBeInTheDocument()
+    expect(server.asked.length).toBeGreaterThan(count)
+  })
+
+  it('never advertises a waiting merge on a closed branch even if the review store is stale', () => {
+    const proposals = new Map([[CLOSED.branchId, { id: 'old-proposal', status: 'open' }]])
+    render(<BranchPicker current={CLOSED} state={{ status: 'ready', branches: [CLOSED] }} proposals={proposals}
+      onOpen={() => {}} onNewBranch={() => {}} onRetry={() => {}} cantStartReason={null} />)
+    expect(screen.getByRole('button', { name: /Branch: Single loop study/ })).not.toHaveAccessibleName(/awaiting approval/)
   })
 })

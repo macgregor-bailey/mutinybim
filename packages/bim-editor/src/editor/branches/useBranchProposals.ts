@@ -38,28 +38,30 @@ const NONE: ReadonlyMap<string, BranchProposal> = new Map()
  * Which branches of the project have a merge proposal waiting for approval,
  * from the same store Checklist › Merges reads. A host without merge review
  * (or a failed read) gives no badges; it never hides a branch. A failed
- * refresh keeps the last answer.
+ * refresh clears the badges because access may have changed.
  */
-export function useBranchProposals(projectId: string | undefined, enabled: boolean) {
+export function useBranchProposals(projectId: string | undefined, enabled: boolean, channel: object | null) {
   const port = useOptionalEditorHost()?.data.responsibilities
   const [nonce, setNonce] = useState(0)
-  const [answer, setAnswer] = useState<{ readonly projectId: string; readonly proposals: ReadonlyMap<string, BranchProposal> } | null>(null)
+  const [answer, setAnswer] = useState<{ readonly projectId: string; readonly port: typeof port; readonly channel: typeof channel; readonly proposals: ReadonlyMap<string, BranchProposal> } | null>(null)
 
   useEffect(() => {
     if (!enabled || !projectId || !port) return
     const controller = new AbortController()
     fetchMergesFrom(port, projectId, controller.signal).then(
       (merges) => {
-        if (!controller.signal.aborted) setAnswer({ projectId, proposals: pendingProposalsByBranch(merges.proposals) })
+        if (!controller.signal.aborted) setAnswer({ projectId, port, channel, proposals: pendingProposalsByBranch(merges.proposals) })
       },
       (err: unknown) => {
-        if (controller.signal.aborted || err instanceof EditorServiceUnavailableError) return
+        if (controller.signal.aborted) return
+        setAnswer(null)
+        if (err instanceof EditorServiceUnavailableError) return
         console.warn('[branches] reading merge proposals failed; the branch list shows no proposal badges', err)
       },
     )
     return () => controller.abort()
-  }, [port, projectId, enabled, nonce])
+  }, [port, projectId, channel, enabled, nonce])
 
   const reload = useCallback(() => setNonce((n) => n + 1), [])
-  return { proposals: answer && answer.projectId === projectId ? answer.proposals : NONE, reload }
+  return { proposals: enabled && answer && answer.projectId === projectId && answer.port === port && answer.channel === channel ? answer.proposals : NONE, reload }
 }

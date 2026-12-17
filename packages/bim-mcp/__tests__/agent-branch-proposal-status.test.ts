@@ -13,7 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BranchRef } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, toSliceBranchInfo } from "@permitzip/bim-mcp";
+import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, sliceBranchContext, toSliceBranchInfo } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -54,6 +54,13 @@ describe("toSliceBranchInfo proposal", () => {
     expect(toSliceBranchInfo(ref({}), { waiting: [], complete: true })).toMatchObject({ proposal: null });
     expect(toSliceBranchInfo(ref({}), { waiting, complete: true })).toMatchObject({ state: "open", proposal: { id: "p-1", state: "open" } });
     expect(toSliceBranchInfo(ref({ state: "merged" }), { waiting, complete: true })).toMatchObject({ state: "merged", proposal: null });
+  });
+
+  it("a cached current branch cannot expose a proposal outside the live branch list", () => {
+    const current = ref({});
+    expect(sliceBranchContext(current, [], { waiting, complete: true }).branch).not.toHaveProperty("proposal");
+    expect(sliceBranchContext(current, [current], { waiting, complete: true }).branch?.proposal?.id).toBe("p-1");
+    expect(toSliceBranchInfo(ref({ state: "closed" })).proposal).toBeNull();
   });
 
   it("stays absent, not null, where a host knows only some proposals", () => {

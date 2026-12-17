@@ -85,7 +85,7 @@ import {
   resolveBranchTarget,
   resolveCloseTarget,
   sessionBranchActions,
-  toSliceBranchInfo,
+  sliceBranchContext,
   withBranchRouting,
 } from "../branches";
 import { libraryPartTypesFor } from "./library-parts";
@@ -870,7 +870,7 @@ function linkedSliceCoverage(input: ScriptInput) {
 }
 
 /** A script that reads branches (`branches.list` / `branches.current`) also gets each branch's waiting merge proposal. */
-const BRANCH_READ_USAGE_RE = /\bbranches\s*\.\s*(?:list|current)\s*\(/;
+const BRANCH_READ_USAGE_RE = /\bbranches\b/;
 
 /**
  * The host's merge proposals still waiting for approval, or undefined when it can't tell (no `proposals`, or the
@@ -959,7 +959,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       sliceModel(model, script.reads, pin?.element_ids ?? args.selection ?? [], features, library, {
         includePrivateNotes, arrivalLevelReaders,
         ...(undo ? { undo } : {}),
-        ...(branchesAvailable ? { branch: branchRef ? toSliceBranchInfo(liveBranches.find((b) => b.branchId === branchRef.branchId) ?? branchRef, branchProposals) : null, branches: liveBranches.map((b) => toSliceBranchInfo(b, branchProposals)) } : {}),
+        ...(branchesAvailable ? sliceBranchContext(branchRef, liveBranches, branchProposals) : {}),
         ...(args.seedRevision !== undefined ? { seedRevision: args.seedRevision } : {}),
         ...(linkedSources ? { linkedSources } : {}),
       }), readSurfaces, script);
