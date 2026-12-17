@@ -32,7 +32,7 @@ export interface WebModels extends Pick<ModelStore,
    * its records from a conflict. Absent, or null: any later change reads as
    * stale, as before.
    */
-  changesSinceOn?(baseModelId: string, modelId: string, revision: number): Promise<readonly { readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>;
+  changesSinceOn?(baseModelId: string, modelId: string, revision: number): Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>;
 }
 
 export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel">;
