@@ -4170,18 +4170,18 @@ export default defineScript({
   },
   {
     name: "branches.current",
-    summary: "Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.",
+    summary: "Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.",
     signature: "current(ctx: ScriptContext): SliceBranchInfo | null",
     example: layout(`    ctx.report("Current branch", branches.current(ctx));`, "{}"),
     topics: ["branch", "branches", "current branch", "main", "hosted branch"],
   },
   {
     name: "branches.list",
-    summary: "Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent. A branch proposed into Main carries `proposal`: its id, summary, who proposed it and when, and `checks`, the automated checks the host ran over what the branch changed, like CI on a pull request (`checks.counts` by severity; `checks.checks` for `clash`, `validation` and `sheet` (Print Proof on the sheets it changed); `checks.top`, the most severe findings; `checks.words`, one sentence). Checks inform the reviewer and never block the merge.",
+    summary: "Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. These checks never block merging. A branch awaiting approval stays `state: \"open\"` and its changes are not on Main yet; it hasn't been lost or merged.",
     signature: "list(ctx: ScriptContext): readonly SliceBranchInfo[]",
-    example: layout(`    ctx.report("Hosted branches", branches.list(ctx));\n    // Proposed branches carry the automated checks attached to their merge proposal.\n    ctx.report("Merge proposal checks", branches.list(ctx).flatMap((b) => b.proposal ? [{ branch: b.name, counts: b.proposal.checks.counts, words: b.proposal.checks.words, top: b.proposal.checks.top.slice(0, 3) }] : []));`, "{}"),
-    searchPhrases: ["merge proposal checks", "checks on a merge proposal", "ci on a pull request", "automated checks before review", "what did the merge checks find", "pull request checks"],
-    topics: ["branch", "branches", "list branches", "hosted branch", "merge proposal", "proposal checks", "pull request", "ci"],
+    example: layout(`    const all = branches.list(ctx);\n    ctx.report("Hosted branches", {\n      awaitingApproval: all.filter((b) => b.proposal).map((b) => ({ name: b.name, id: b.proposal?.id, state: b.proposal?.state, checks: b.proposal?.checks?.words ?? "Not available" })),\n      open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),\n      ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),\n    });`, "{}"),
+    searchPhrases: ["merge proposed awaiting approval", "pending merge proposal", "did my branch merge", "branch disappeared", "lost branch", "which branches wait for approval", "branch proposal status", "merge proposal checks", "checks on a merge proposal", "ci on a pull request", "automated checks before review", "what did the merge checks find", "pull request checks"],
+    topics: ["branch", "branches", "list branches", "hosted branch", "merge proposal", "awaiting approval", "merged", "closed", "proposal checks", "pull request", "ci"],
   },
   {
     name: "branches.create",
@@ -4215,10 +4215,10 @@ export default defineScript({
   },
   {
     name: "branches.mergeInto",
-    summary: "Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.",
+    summary: "Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.",
     signature: "mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void",
     example: layout(`    branches.mergeInto(ctx, {\n      source: "Plumbing",\n      target: "Unified construction set",\n      summary: "Condensate interface",\n      // Settle a conflict (ours = target, theirs = source):\n      // resolutions: [{ elementId: "sd-1", choose: "theirs" }],\n    });\n    ctx.label("Merge Plumbing into the unified construction set");`, "{}"),
-    searchPhrases: ["into another branch", "merge into another branch", "merge branch into branch", "combine branches", "integrate trade branches", "trade branch into unified branch"],
+    searchPhrases: ["into another branch", "merge into another branch", "merge branch into branch", "combine branches", "integrate trade branches", "trade branch into unified branch", "merge deleted level conflict", "orphaned elements after merge"],
     topics: ["into another branch", "branch to branch", "integrate", "coordination", "parent branch", "resolutions", "conflicts"],
   },
   {
