@@ -974,6 +974,9 @@ export function threeWayMergeSettings(
   const conflictFields: MergeFieldConflict[] = [];
 
   for (const key of MODEL_SETTINGS_KEYS) {
+    // The target owns its approval policy. A branch snapshot may predate
+    // revocation on Main and must never carry permission through a merge.
+    if (key === "branchApprovals") continue;
     const bNorm = normalizeSettingValue(base, key);
     const oNorm = normalizeSettingValue(ours, key);
     const tNorm = normalizeSettingValue(theirs, key);
