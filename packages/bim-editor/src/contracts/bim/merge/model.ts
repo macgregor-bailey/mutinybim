@@ -125,6 +125,10 @@ export interface PartView {
   /** No one is named for it: the project lead approves, or with no lead it waits for someone to take it. */
   readonly uncovered: boolean
   readonly elementCount: number
+  /** Bounded sample for Checklist. Resolve names only from the reviewed source revision. */
+  readonly sampleElementIds?: readonly ElementId[]
+  /** The host can require that no other decision has superseded this one. */
+  readonly lastDecisionSeq?: number
   readonly approvers: readonly PartApprover[]
   /** Whose word this part still needs, in words ("Waiting for approval from J. Rao"). Null: approved. */
   readonly waiting: string | null
@@ -140,7 +144,14 @@ export interface PartView {
   readonly suggested?: { readonly scope: { readonly levels?: readonly string[]; readonly systems?: readonly string[] }; readonly words: string }
 }
 
-export interface ProposalView {
+interface ReviewTarget {
+  /** When supplied, the reviewer opens the source branch at the proposed revision. Null targets Main. */
+  readonly targetId?: string | null
+  readonly targetName?: string
+  readonly decisionLog?: "proposal"
+}
+
+export interface ProposalView extends ReviewTarget {
   readonly id: string
   readonly branchId: string
   readonly branchName: string
@@ -156,7 +167,7 @@ export interface ProposalView {
   readonly parts: readonly PartView[]
 }
 
-export interface ProposalViewInput {
+export interface ProposalViewInput extends ReviewTarget {
   readonly proposal: MergeProposalRowForView
   readonly approvals: readonly MergeApprovalRowForView[]
   readonly responsibilities: readonly Responsibility[]
@@ -210,6 +221,7 @@ export function proposalView(input: ProposalViewInput): ProposalView {
       deltaDigest: p.deltaDigest,
       uncovered: p.responsibilityIds.length === 0,
       elementCount: p.elementIds.length,
+      ...(input.targetId !== undefined ? { sampleElementIds: p.elementIds.slice(0, 4) } : {}),
       approvers,
       waiting,
       ...(mine ? { mine } : {}),
@@ -222,6 +234,8 @@ export function proposalView(input: ProposalViewInput): ProposalView {
     id: proposal.id,
     branchId: proposal.branch_id,
     branchName: proposal.branch_name,
+    ...(input.targetId !== undefined ? { targetId: input.targetId, targetName: input.targetName } : {}),
+    ...(input.decisionLog ? { decisionLog: input.decisionLog } : {}),
     status: proposal.status,
     baseRevision: proposal.base_revision,
     branchHead: proposal.branch_head,
