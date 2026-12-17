@@ -1615,12 +1615,30 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
-/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). */
-export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null }
+/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its open merge proposal into Main, with the automated checks. */
+export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal }
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
 export interface BranchProposeMergeSpec { readonly summary?: string }
+export interface MergeCheckCounts { readonly error: number; readonly warning: number; readonly info: number }
+/** ran: false when the check couldn't run (note says why). */
+export interface MergeCheckSummary extends MergeCheckCounts { readonly ran: boolean; readonly note?: string }
+/** check: "clash" (coordination lint), "validation" (model invariants, routing zones) or "sheet" (Print Proof). rule: the lint rule id, validation code or Print Proof kind. */
+export interface MergeCheckFinding { readonly check: "clash" | "validation" | "sheet"; readonly rule: string; readonly severity: "error" | "warning" | "info"; readonly message: string; readonly elementIds: readonly string[]; readonly sheet?: string; readonly level?: string }
+/** Automated checks over what a branch changed, run when it is proposed. blocking is always false: checks inform the review. */
+export interface MergeProposalChecks {
+  readonly version: 1; readonly revision: number; readonly checked: number; readonly removed: number; readonly sheets: readonly string[];
+  readonly counts: MergeCheckCounts; readonly total: number; readonly complete: boolean;
+  readonly checks: { readonly clash: MergeCheckSummary; readonly validation: MergeCheckSummary; readonly sheet: MergeCheckSummary };
+  readonly top: readonly MergeCheckFinding[]; readonly blocking: false; readonly words: string;
+}
+/** A branch's open merge proposal into Main, with the automated checks run when it was proposed. */
+export interface SliceBranchProposal {
+  readonly id: string; readonly summary?: string;
+  readonly proposedBy: string; readonly proposedAt: string; readonly branchHead: number; readonly mainHead?: number;
+  readonly checks: MergeProposalChecks;
+}
 export interface BranchRebaseResolution { readonly elementId: string; readonly field?: string; readonly choose: "ours" | "theirs" | "custom"; readonly value?: unknown }
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** onto: "parent" (default, the branch it was started from) or "main" (only for a branch started from Main). ours = the line rebased onto, theirs = this branch. */
@@ -2751,6 +2769,8 @@ export interface ViewChanges {
   viewTop?: Measure | null; viewTopRef?: "associated_level" | "level_above" | "unlimited" | null;
   browserGroup?: string | null; sortOrder?: number | null;
   viewBottom?: Measure | null; viewDepth?: Measure; showFloorUnderlay?: boolean;
+  /** Floor plans: the site aerial under the linework, printed on sheets. true: 60% colour; { opacityPct 10–100, halftone }; false/null: off. */
+  siteImagery?: boolean | { opacityPct?: number; halftone?: boolean } | null;
   detailLevel?: "coarse" | "medium" | "fine";
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean;
@@ -3764,6 +3784,7 @@ export interface ViewSettingsReport {
   readonly viewTemplateId: string | null; readonly viewTemplateName: string | null; readonly lockedGroups: readonly ViewTemplateLockKey[];
   readonly level: string | null; readonly discipline: string | null; readonly scale: number | null;
   readonly browserGroup: string | null; readonly sortOrder: number | null;
+  readonly siteImagery: { readonly opacityPct: number; readonly halftone: boolean } | null;
   readonly viewRange: {
     readonly viewTopRef: "associated_level" | "level_above" | "unlimited" | null; readonly viewTopMm: number | null;
     readonly cutHeightMm: number | null; readonly viewBottomMm: number | null; readonly viewDepthMm: number | null; readonly showFloorUnderlay: boolean;
@@ -5567,8 +5588,19 @@ export interface ImportSiteDemGridOptions {
   readonly origin?: SiteGeoOrigin; readonly id?: string; readonly name?: string;
   readonly role?: "existing" | "proposed"; readonly maxGridDim?: number;
 }
-export interface SiteImageryGeoBoundsSpec {
-  readonly uri: string; readonly boundsWgs84: GeoBoundingBoxWgs84;
+export interface SiteImageryCreditSpec {
+  /** Printed on plans: "USDA NAIP 2019 via USGS US Topo, public domain". */
+  readonly attribution?: string; readonly provider?: string; readonly capturedOn?: string; readonly license?: string;
+}
+export interface SiteImageryGeoBoundsSpec extends SiteImageryCreditSpec {
+  /** https:// (served with CORS), /-relative, or data:image/png|jpeg;base64 (at most 200 000 characters). */
+  readonly uri: string;
+  /** North-up lat/lon box. Give this or boundsProjected. */
+  readonly boundsWgs84?: GeoBoundingBoxWgs84;
+  /** Grid-north-up box in the site CRS's linear unit (State Plane ftUS, UTM m). */
+  readonly boundsProjected?: { readonly minEasting: number; readonly minNorthing: number; readonly maxEasting: number; readonly maxNorthing: number; readonly unit?: "m" | "ft" | "ftUS" };
+  /** CRS coordinates of model (0, 0) when the site's shared coordinates aren't set. */
+  readonly projectedOrigin?: { readonly easting: number; readonly northing: number };
   readonly opacity?: number; readonly origin?: SiteGeoOrigin;
 }
 export type SurfaceDecalKind = "signage" | "artwork" | "marking" | "pavement" | "custom";
@@ -5675,6 +5707,8 @@ export interface SiteContextSpec {
   readonly imageryDrape?: {
     readonly uri: string; readonly minX: Measure; readonly minY: Measure;
     readonly maxX: Measure; readonly maxY: Measure; readonly opacity?: number;
+    readonly rotationDeg?: number; readonly attribution?: string; readonly provider?: string;
+    readonly capturedOn?: string; readonly license?: string;
   } | null;
   readonly surroundingMassing?: readonly {
     readonly id: string; readonly label?: string;
@@ -5692,8 +5726,12 @@ export interface SiteContextSpec {
 }
 export interface SiteImageryDrape {
   readonly uri: string;
+  /** The picture's rectangle before rotationDeg: centre and true ground size. */
   readonly boundsMm: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly opacity?: number;
+  /** Counter-clockwise turn about the bounds' centre (a north-up ortho turns by -trueNorthDeg). */
+  readonly rotationDeg?: number;
+  readonly attribution?: string; readonly provider?: string; readonly capturedOn?: string; readonly license?: string;
 }
 export interface SiteVisualContext {
   readonly imageryDrape?: SiteImageryDrape;

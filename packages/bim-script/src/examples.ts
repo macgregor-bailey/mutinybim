@@ -408,6 +408,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "merge into", "branch to branch", "merge branch into branch", "branch from branch", "parent branch", "rebase", "integrate trades", "conflicts", "resolutions", "hosted branch"],
   },
   {
+    name: "merge-proposal-checks",
+    title: "Automated checks on a merge proposal",
+    builds: "Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" proposes the current branch. Checks inform the review and never block the merge.",
+    topics: ["merge proposal", "pull request", "ci", "checks", "proposal checks", "propose merge", "clashes", "validation", "print proof", "review", "branch", "branches"],
+  },
+  {
     name: "grouped-lengths",
     title: "Grouped lengths",
     builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
@@ -539,6 +545,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Mechanical details",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
     topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
+  },
+  {
+    name: "site-aerial-drape",
+    title: "Drape a georeferenced aerial on the site and print it",
+    builds: "Places the site on the earth, imports a small DEM as existing ground, adds context massing, anchors a public-domain USDA NAIP aerial by its WGS84 box with its credit (draped on the terrain in 3D), and switches it on as a 70% halftone underlay under a 1\" = 100' site context plan placed on sheet C-001, which prints it with the credit line.",
+    topics: ["site", "aerial", "imagery", "ortho", "naip", "drape", "terrain", "underlay", "site plan", "sheets", "context massing", "georeference", "wgs84"],
   },
   {
     name: "precast-connection-details",

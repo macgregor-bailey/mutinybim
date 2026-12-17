@@ -1,9 +1,11 @@
 import { DRACO_COFFEE_TABLE_URI } from "./showcase-draco-table";
+import { SHOWCASE_SITE_AERIAL_BOUNDS, SHOWCASE_SITE_AERIAL_CREDIT, SHOWCASE_SITE_AERIAL_URI } from "./showcase-site-aerial";
 import { roundBore } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
   builtinPartType,
+  buildSiteImageryDrapeFromGeoBounds,
   commandIssueMessage,
   commandSchema,
   createTagStyleFromPreset,
@@ -134,6 +136,7 @@ import { showcaseIntakeBriefs } from "./showcase-project-intake";
 import { actionReviewShowcaseCommands } from "./action-review-showcase";
 import { branchCloseShowcaseCommands } from "./branch-close-showcase";
 import { branchMergeIntoShowcaseCommands } from "./branch-merge-into-showcase";
+import { mergeChecksShowcaseCommands } from "./merge-checks-showcase";
 import {
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_COFFEE_TABLE,
@@ -7333,6 +7336,7 @@ function buildShowcase(modelId: string): ModelState {
     ...actionReviewShowcaseCommands(),
     ...branchCloseShowcaseCommands(),
     ...branchMergeIntoShowcaseCommands(),
+    ...mergeChecksShowcaseCommands(),
     ...showcaseSpaceRegionReview(m),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
@@ -7579,6 +7583,14 @@ function buildShowcase(modelId: string): ModelState {
     // Phase 3 photorealistic site visual context: off-site surrounding massing (strictly outside the -48..264' × -40..108' campus lot) + GPU-instanced streetscape trees & bollards
     {
       type: "set_site_visual_context",
+      // Public-domain USDA NAIP ortho (via USGS US Topo), georeferenced by its WGS84 box: drapes on the
+      // terrain in 3D and prints under sheet C-001's plan (view prop `siteImagery`).
+      imageryDrape: buildSiteImageryDrapeFromGeoBounds(
+        SHOWCASE_SITE_AERIAL_URI,
+        SHOWCASE_SITE_AERIAL_BOUNDS,
+        { latitudeDeg: 37.5407, longitudeDeg: -77.436 },
+        { opacity: 1, ...SHOWCASE_SITE_AERIAL_CREDIT },
+      ),
       surroundingMassing: [
         {
           id: "ctx-west-studio",
@@ -7741,6 +7753,35 @@ function buildShowcase(modelId: string): ModelState {
       partType: hingeDoorType },
     { type: "place_part", partId: "showcase-hinge-stop", typeId: "showcase-hinge-stop-type", levelId: "L1",
       position: pt(hingeDoorAt.x + 500, hingeDoorAt.y + 500), mark: "HD-1 Stop", discipline: "architecture" },
+  ]);
+
+  // Sheet C-001: the georeferenced aerial (USDA NAIP, public domain) as a halftone underlay under the
+  // site plan, printed with its credit line. The same drape lies on the terrain in the 3D view.
+  m = runCmds(m, [
+    {
+      type: "create_view",
+      viewId: "view-civil-site-aerial",
+      name: "Site Context — Aerial Underlay",
+      viewType: "floor_plan",
+      crop: { min: pt(-300 * FT, -250 * FT), max: pt(500 * FT, 350 * FT) },
+      props: {
+        level: "Level 1",
+        // Architecture, so the building prints in full ink over the photo (civil screens it).
+        discipline: "architecture",
+        scale: 600,
+        visualStyle: "wireframe",
+        viewBottomMm: Math.round(-6 * FT),
+        viewDepthMm: 0,
+        // A context plan at 1" = 50': the building and site outlines over the aerial, no labels.
+        categoryOverrides: CIVIL_C100_SITE_PLAN_HIDE,
+        hiddenCategories: ["tags", "dimensions", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags", "grids", "rooms", "doors_windows",
+          "duct", "duct_fitting", "pipe", "air_terminal", "equipment", "insulation", "electrical_devices", "lighting_fixtures", "electrical_equipment"],
+        showReferenceDisciplines: ["civil"],
+        siteImagery: { show: true, opacityPct: 50, halftone: true },
+      },
+    },
+    { type: "create_sheet", sheetId: "sheet-c001", number: "C-001", name: "SITE CONTEXT — AERIAL", discipline: "civil", group: "Civil", sortOrder: 48 },
+    { type: "place_viewport", viewportId: "vp-civil-site-aerial", sheetId: "sheet-c001", viewId: "view-civil-site-aerial", center: { x: 400, y: 300 } },
   ]);
 
   // Wave 8 showcase sheet G-026: multi-column CSI spec sheet (#835.3), static custom table (#835.1),

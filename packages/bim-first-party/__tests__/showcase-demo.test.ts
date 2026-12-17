@@ -846,6 +846,7 @@ describe("createShowcaseDemoModel", () => {
       "A-201",
       "A-301",
       "A-302",
+      "C-001",
       "C-100",
       "C-101",
       "C-102",
@@ -880,6 +881,7 @@ describe("createShowcaseDemoModel", () => {
       "G-707",
       "G-708",
       "G-710",
+      "G-711",
       "G-721",
       "G-901",
       "G-902",
@@ -964,7 +966,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-026" || sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
-      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-710") {
+      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-710" || sh.number === "G-711") {
         expect(scene.textBlocks).toHaveLength(1);
       } else if (sh.number === regionSheet) {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
