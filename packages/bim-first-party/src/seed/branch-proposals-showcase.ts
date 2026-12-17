@@ -40,7 +40,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
         paragraph("2. Its changes are not on Main yet: the branch stays open until a person approves the merge in the Checklist, under Merges."),
         paragraph("3. Merged and closed branches stay in the menu under Merged or closed, each with its state. No branch leaves the list without saying why."),
         paragraph("4. A branch another person or agent starts or proposes appears the next time the menu opens or the page regains focus; a branch you start shows at once."),
-        paragraph("5. Run branch-proposals to see what the script host knows. A standalone server sees only its own proposals. Check Merges in the editor for the full review list."),
+        paragraph("5. For script status, run the branch-proposals example. A standalone server sees only its own proposals. Check Merges in the editor for the full review list."),
       ],
     },
   ];
