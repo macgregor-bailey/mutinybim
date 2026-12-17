@@ -601,8 +601,21 @@ test("a physical script routes to exact before/after review, with restart, light
     try {
       const advance = await call(next, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: LEVEL_SCRIPT("advance", "Saved later", 6000), reads: { levels: true } } });
       expect(await call(next, "bim_apply_output", (advance.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+      // #1401: a later level touches nothing this proposal changes or reads, so it stays approvable, rebased.
+      expect(await (await get(pending.url)).text()).toContain('data-testid="approval-rebased"');
+      // Someone moves a wall this proposal deletes: now it conflicts.
+      const main = (await (await app!.models.host(modelId)).open(modelId))!;
+      const headNow = await main.sequencer.head();
+      const levelId = Object.values(headNow.elements).find((el) => el.kind === "level")!.id;
+      expect(await main.sequencer.submit({
+        idempotencyKey: "editor-moves-deleted-wall", baseRevision: headNow.revision, clientSessionId: "editor",
+        actor: { id: "editor-person", name: "Editor person", kind: "human" },
+        command: { type: "set_element_placement", elementId: "delete-wall", placement: { kind: "line", levelId, start: { x: 0, y: 900 }, end: { x: 2000, y: 900 }, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom" } } as never,
+      })).toMatchObject({ status: "committed" });
       const stale = await get(pending.url);
-      expect(await stale.text()).toContain("The saved revision changed since this proposal");
+      const staleText = await stale.text();
+      expect(staleText).toContain('data-testid="approval-conflict"');
+      expect(staleText).toContain("delete-wall");
       expect((await post(pending.url, { decision: "approve" }, owner)).status).toBe(409);
       expect((await post(pending.url, { decision: "return", note: "Stale review" }, owner)).status).toBe(409);
       expect((await app!.models.head(modelId))?.elements["delete-wall"]).toBeDefined();
@@ -1370,9 +1383,11 @@ test("only the hosted owner's assistant can read internal notes on an admitted s
 });
 
 test.each([
-  { name: "lands the original preview on its branch", advanceBranch: false },
-  { name: "refuses the original preview after its branch moves", advanceBranch: true },
-])("a deferred script approval across restarts: $name", async ({ advanceBranch }) => {
+  { name: "lands the original preview on its branch", advance: "none" },
+  // #1401: a later edit that touches nothing the preview changes or reads leaves the approval good: it lands, rebased.
+  { name: "lands the original preview, rebased, after its branch moves elsewhere", advance: "disjoint" },
+  { name: "refuses the original preview after its branch changes what it changes", advance: "overlap" },
+] as const)("a deferred script approval across restarts: $name", async ({ advance }) => {
   const sam = await signUp("sam@example.com", "Sam Example");
   const pat = await signUp("pat@example.com", "Pat Example");
   const modelId = await makeModel(sam, "Sample Warehouse");
@@ -1441,25 +1456,32 @@ test.each([
   expect(await branchHead(branch.modelId)).toEqual(branchBefore);
 
   await restart();
-  if (advanceBranch) {
-    // A separate human edit advances the same branch before the assistant retries.
+  if (advance !== "none") {
+    // A separate human edit advances the same branch before the assistant retries: elsewhere, or the very level the preview makes.
     const reloaded = await app!.models.host(modelId);
     const served = await reloaded.open(branch.modelId);
     if (!served) throw new Error("no option after restart");
+    const levelId = advance === "overlap" ? "approved-level" : "human-level";
     expect(await served.sequencer.submit({
       idempotencyKey: "human-adds-another-level", baseRevision: branchBefore.revision,
       actor: { id: owner.id, name: owner.display_name, kind: "human" },
-      command: { type: "create_level", levelId: "human-level", name: "Human Level", elevationMm: 8000 },
+      command: { type: "create_level", levelId, name: "Human Level", elevationMm: 8000 },
     })).toMatchObject({ status: "committed" });
   }
   const beforeRetry = await branchHead(branch.modelId);
   const retry = await connect(access);
   try {
     const result = await call(retry, "bim_apply_output", args);
-    if (advanceBranch) {
-      expect(result).toMatchObject({ status: "stale_preview", nothing_changed: true });
-      expect(beforeRetry?.elements["human-level"]).toMatchObject({ name: "Human Level" });
+    if (advance === "overlap") {
+      expect(result).toMatchObject({ nothing_changed: true });
+      expect(["stale_preview", "refused", "stopped"]).toContain(result.status);
+      expect(beforeRetry?.elements["approved-level"]).toMatchObject({ name: "Human Level" });
       expect(await branchHead(branch.modelId)).toEqual(beforeRetry);
+    } else if (advance === "disjoint") {
+      expect(result).toMatchObject({ status: "saved", rebased_from_revision: branchBefore.revision });
+      const landed = await branchHead(branch.modelId);
+      expect(landed?.elements["human-level"]).toMatchObject({ name: "Human Level" });
+      expect(landed?.elements["approved-level"]).toMatchObject({ kind: "level", name: "Approved Level", elevationMm: 4200 });
     } else {
       expect(result).toMatchObject({ status: "saved" });
       const landed = await branchHead(branch.modelId);
