@@ -37,12 +37,12 @@ import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definit
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
-import { LocalMerges } from "./local-merges";
+import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
 import { seedShowcaseHistory } from "./showcase-history";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { createShowcaseDemoModel, SHOWCASE_PROPOSED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
@@ -140,7 +140,11 @@ const models = await InMemoryBranchHost.start(startingModel, { schedules: kernel
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
   const copies = await seedShowcaseCopies(models);
-  if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") await seedShowcaseHistory(models);
+  if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") {
+    await seedShowcaseHistory(models);
+    // Showcase G-709: one seeded branch waits for merge approval, so the Branch menu shows its badge.
+    await proposeLocalBranch(models, localMerges, SHOWCASE_PROPOSED_BRANCH, { id: "jo", name: "Jo Patel", kind: "human" });
+  }
   if (copies.length > 0) console.log("[bim-devserver] showcase working copies", copies.map((c) => `${c.name} (${c.modelId})`));
 }
 const { sequencer, hub } = models.main;
@@ -401,6 +405,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     const { readFile } = await import("node:fs/promises");
     const png = await readFile(path.join(root, "packages/bim-viewer/assets", brand[1]));
     return send(res, 200, "image/png", png, { "cache-control": "public, max-age=86400" });
+  }
+  if (req.method === "GET" && url.pathname === "/media/showcase-flythrough-theme.ogg") {
+    // The Showcase flythrough's synthetic soundtrack (packages/bim-devserver/assets/README.md).
+    const { readFile } = await import("node:fs/promises");
+    const ogg = await readFile(path.join(root, "packages/bim-devserver/assets/showcase-flythrough-theme.ogg"));
+    return send(res, 200, "audio/ogg", ogg, { "cache-control": "public, max-age=86400" });
   }
   if (req.method === "GET" && url.pathname === "/favicon.ico") {
     const { readFile } = await import("node:fs/promises");
