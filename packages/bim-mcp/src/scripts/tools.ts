@@ -70,7 +70,7 @@ import {
 } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, type AgentSession } from "@permitzip/bim-sync";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
-import { elicitationApproval, type ApprovalIo, type ApprovalProposal } from "../approvals";
+import { MAX_TOUCHED_IDS, elicitationApproval, type ApprovalIo, type ApprovalProposal } from "../approvals";
 import {
   NO_BRANCHES_MESSAGE,
   closeBranchSession,
@@ -1433,8 +1433,21 @@ function mergeIntoWords(r: Extract<AgentBranchResult, { status: "merge_into" }>[
   return `${r.creates.length} new, ${r.edits.length} changed, ${r.deletes.length} removed${r.conflicts.length > 0 ? `, ${r.conflicts.length} conflict${r.conflicts.length === 1 ? "" : "s"}` : ""} (from ${r.base.kind === "fork" ? "the fork point" : "the last merge"}, source Rev ${r.sourceHead}, target Rev ${r.targetHead})`;
 }
 
-/** The merge preview body fields an agent and a person read. */
+/** Ids a merge answer lists per list (creates, edits, deletes, auto-merged) before it counts the rest (#1402). */
+export const MERGE_INTO_IDS_SHOWN = 50;
+/** Conflicts a merge answer lists before it counts the rest; each keeps its ids, fields and words. */
+export const MERGE_INTO_CONFLICTS_SHOWN = 25;
+
+/**
+ * The merge preview body fields an agent and a person read. A merge of a
+ * whole building names thousands of ids: each list keeps its first
+ * MERGE_INTO_IDS_SHOWN and adds `<list>_count` with the total, so the answer
+ * stays a few KB. A small merge answers exactly as before.
+ */
 function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
+  const cut = <T>(name: string, list: readonly T[], shown: number): Record<string, unknown> =>
+    list.length <= shown ? { [name]: list } : { [name]: list.slice(0, shown), [`${name}_count`]: list.length };
+  const truncated = r.creates.length > MERGE_INTO_IDS_SHOWN || r.edits.length > MERGE_INTO_IDS_SHOWN || r.deletes.length > MERGE_INTO_IDS_SHOWN || r.autoMergedIds.length > MERGE_INTO_IDS_SHOWN || r.conflicts.length > MERGE_INTO_CONFLICTS_SHOWN;
   return {
     merge_into: {
       status: r.status,
@@ -1443,11 +1456,12 @@ function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>
       base: r.base,
       source_head: r.sourceHead,
       target_head: r.targetHead,
-      creates: r.creates,
-      edits: r.edits,
-      deletes: r.deletes,
-      auto_merged_ids: r.autoMergedIds,
-      conflicts: r.conflicts,
+      ...cut("creates", r.creates, MERGE_INTO_IDS_SHOWN),
+      ...cut("edits", r.edits, MERGE_INTO_IDS_SHOWN),
+      ...cut("deletes", r.deletes, MERGE_INTO_IDS_SHOWN),
+      ...cut("auto_merged_ids", r.autoMergedIds, MERGE_INTO_IDS_SHOWN),
+      ...cut("conflicts", r.conflicts.map((c) => (c.dependentIds && c.dependentIds.length > MERGE_INTO_IDS_SHOWN ? { ...c, dependentIds: c.dependentIds.slice(0, MERGE_INTO_IDS_SHOWN), dependentIdCount: c.dependentIds.length } : c)), MERGE_INTO_CONFLICTS_SHOWN),
+      ...(truncated ? { ids_truncated: true, ids_hint: `Lists past ${MERGE_INTO_IDS_SHOWN} ids show the first ${MERGE_INTO_IDS_SHOWN}; <list>_count is the total. Read the rest with a script (branches.list, ctx.model) on the branch.` } : {}),
       ...(r.revision !== undefined ? { revision: r.revision } : {}),
       ...(r.sourceClosed ? { source_closed: true } : {}),
     },
@@ -2639,6 +2653,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           repeated = before !== undefined;
           return before ?? null;
         });
+        // The apply names the line the preview ran on: the session's branch after branches.create or
+        // branches.checkout, even with no branch argument. Approvals and stale checks then compare
+        // against that branch's head, never Main's (a Main edit can't grey out a branch approval).
+        const landedModelId = landedModelIdOf(effectiveModelId, pin, run.head.modelId);
+        const landedBranch = landedModelId !== effectiveModelId ? undefined : effectiveBranch;
         let parsedClashes: RunClashesInput | undefined;
         if (typeof args.clashes === "boolean") {
           parsedClashes = args.clashes;
@@ -2920,8 +2939,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         // even when both models have the same revision. Pin both the kept preview
         // and the generated call to the copy the export manifest names.
         const pinnedExport = plannedExports && !pin ? exportTarget : undefined;
-        const previewModelId = pinnedExport?.model_id ?? effectiveModelId;
-        const previewBranch = pinnedExport ? (run.branchesAvailable ? pinnedExport.branch : undefined) : effectiveBranch;
+        const previewModelId = pinnedExport?.model_id ?? landedModelId;
+        const previewBranch = pinnedExport ? (run.branchesAvailable ? pinnedExport.branch : undefined) : landedBranch;
         const ran: KeptPreview = { projectId: args.project_id, modelId: previewModelId ?? null, ...(previewBranch !== undefined ? { branch: previewBranch } : {}), level: args.level ?? null, zone: args.zone ?? null, values, selection: effectiveSelection ?? null, ...(pin ? { selectionContext: pin } : {}), outputHash: boundHash, at: nowMs(helpers) };
         if (got.output.kind === "edits" && (got.output.steps === 0 || noModelChanges)) {
           if (got.output.steps === 0 && !noModelChanges && hasPreviewWriteback && effectiveModelId && !action && !pin) {
@@ -2946,8 +2965,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 tool: SCRIPT_APPLY_TOOL,
                 args: {
                   project_id: args.project_id,
-                  model_id: effectiveModelId,
-                  ...(effectiveBranch ? { branch: effectiveBranch } : {}),
+                  model_id: landedModelId,
+                  ...(landedBranch ? { branch: landedBranch } : {}),
                   ...(args.level ? { level: args.level } : {}),
                   ...(args.zone ? { zone: args.zone } : {}),
                   base_revision: run.slice.revision,
@@ -3040,8 +3059,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               tool: SCRIPT_APPLY_TOOL,
               args: {
                 project_id: args.project_id,
-                model_id: effectiveModelId,
-                ...(effectiveBranch ? { branch: effectiveBranch } : {}),
+                model_id: landedModelId,
+                ...(landedBranch ? { branch: landedBranch } : {}),
                 base_revision: run.slice.revision,
                 ...script,
                 output_hash: boundHash,
@@ -3233,7 +3252,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           baseRevision: args.base_revision,
           actionReceipt: args.action_receipt_id ?? null,
         })).digest("hex");
-        const strictRevision = Boolean(pin || args.action_receipt_id || helpers.approvals.pinBaseRevision);
+        const strictRevision = Boolean(pin || args.action_receipt_id || (helpers.approvals.pinBaseRevision && !helpers.approvals.rebaseUnchangedOutput));
         const alreadyLanded = strictRevision ? undefined : landedPreviews.get(landingKey);
         if (alreadyLanded) return await replayLanding(helpers, extra, normArgs, lib.callerId, alreadyLanded);
         const overflowAtStart = landedPreviews.analysisOverflow;
@@ -3297,8 +3316,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const declined = await gate(helpers, server, extra, {
             tool: SCRIPT_APPLY_TOOL,
             projectId: normArgs.project_id,
-            modelId: normArgs.model_id,
-            summary: branchActionApprovalSummary(normArgs.model_id, branchAction, run.branchRef ?? null, got.closeTarget?.branch, approvalExtra),
+            modelId: onLine(normArgs, run.head.modelId).model_id,
+            summary: branchActionApprovalSummary(onLine(normArgs, run.head.modelId).model_id, branchAction, run.branchRef ?? null, got.closeTarget?.branch, approvalExtra),
             tier: branchAction.action === "propose_merge" || branchAction.action === "close" || branchAction.action === "merge_into" ? "ask_every_time" : "session_allowed",
             outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: args.output_hash },
             ...(branchAction.action === "propose_merge" ? { reasons: ["Proposing a merge to Main requires approval each time."] } : {}),
@@ -3469,6 +3488,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               : null,
             ...("thread" in branchResult ? { thread: branchResult.thread } : {}),
             message: branchResult.message,
+            ...(branchResult.branch && "thread" in branchResult && branchResult.thread === "switched" ? { routing_note: switchedThreadNote(normArgs.model_id, branchResult.branch.branchId, branchResult.branch.name) } : {}),
             ...(rebasedFrom !== undefined ? { rebased_from_revision: rebasedFrom } : {}),
           });
         }
@@ -3517,7 +3537,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
             level: normArgs.level ?? null, zone: normArgs.zone ?? null, values: bound.values, selection: bound.selection ?? [],
           });
-          const baseProposal = editsProposal(exports.length ? { ...normArgs, model_id: run.head.modelId } : normArgs, got.output.label, got.change, {
+          const baseProposal = editsProposal(exports.length ? { ...normArgs, model_id: run.head.modelId } : onLine(normArgs, run.head.modelId), got.output.label, got.change, {
             baseRevision: revision, previewHash, outputHash: args.output_hash,
           }, exports, undefined, pin, args.output_hash, analyses);
           const declined = await gate(helpers, server, extra, baseProposal, unattempted);
@@ -3580,9 +3600,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           level: normArgs.level ?? null, zone: normArgs.zone ?? null, values: bound.values, selection: bound.selection ?? [],
         });
         const planReview = "after" in got.change ? helpers.reviewScriptPlan?.(run.head, got.change.after, got.change.changedIds) : undefined;
-        const baseProposal = editsProposal(exports.length ? { ...normArgs, model_id: run.head.modelId } : normArgs, got.output.label, got.change, {
-          baseRevision: revision, previewHash, outputHash: args.output_hash,
-        }, exports, planReview, pin, args.output_hash, analyses);
+        const touched = touchedIdsOf(got.change.changedIds, resolved.script.reads, run.slice.selection);
+        const baseProposal = {
+          ...editsProposal(exports.length ? { ...normArgs, model_id: run.head.modelId } : onLine(normArgs, run.head.modelId), got.output.label, got.change, {
+            // Bound to the revision the person previewed, also after a clean rebase (#1401), so a waiting approval still matches its retry.
+            baseRevision: rebasedFrom ?? revision, previewHash, outputHash: args.output_hash,
+          }, exports, planReview, pin, args.output_hash, analyses),
+          ...(touched ? { touchedIds: touched } : {}),
+          ...(rebasedFrom !== undefined ? { rebasedOnto: revision } : {}),
+        };
         const declined = await gate(helpers, server, extra, receipt ? {
           ...baseProposal, reviewedActionReceipt: receipt.id, reasons: [
             ...(baseProposal.reasons ?? []), `Reviewed input receipt: ${receipt.id}.`,
@@ -4064,7 +4090,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   const exportDestinationIssue = exports.length ? helpers.exportDestinationIssue?.(exportSourceArgs(args, verdict.head.modelId)) : undefined;
   if (exportDestinationIssue) return json({ status: "refused", message: exportDestinationIssue, nothing_changed: true });
   const plan = helpers.reviewScriptPlan?.(verdict.head, verdict.change.after, verdict.change.changedIds);
-  const declined = await ask({ ...editsProposal(exports.length ? { ...args, model_id: verdict.head.modelId } : args, output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" });
+  const declined = await ask({ ...editsProposal(exports.length ? { ...args, model_id: verdict.head.modelId } : onLine(args, verdict.head.modelId), output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" });
   if (declined) return declined;
   const editArgs = { ...args, base_revision: args.base_revision };
   const attemptOutsideEdit = async (headForAttempt: typeof activeHead, revForAttempt: number) => {
@@ -4128,6 +4154,48 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     modelId: activeHead.modelId, branch: activeBranch, callerId, script: false, privateNotes: false,
   });
   return finalResult;
+}
+
+/**
+ * The model id an apply should name: the branch the preview actually ran on
+ * when the host routed a base model id to the caller's current branch
+ * (branches.create / branches.checkout, or a branch argument), else the id
+ * the call gave. Never another model, and never for a pinned selection
+ * (its context already names the branch).
+ */
+export function landedModelIdOf<T extends string | undefined>(given: T, pin: unknown, ranOn: string | undefined): T | string {
+  if (!given || pin || !ranOn || ranOn === given) return given;
+  const ran = parseBranchModelId(ranOn);
+  if (!ran) return given;
+  const base = parseBranchModelId(given)?.baseModelId ?? given;
+  return ran.baseModelId === base ? ranOn : given;
+}
+
+/** The call's arguments as an approval names them: on the line the preview ran on (see landedModelIdOf). */
+function onLine<T extends { readonly model_id: string; readonly branch?: string }>(args: T, ranOn: string): T {
+  const modelId = landedModelIdOf(args.model_id, undefined, ranOn);
+  if (modelId === args.model_id) return args;
+  const next = { ...args, model_id: modelId };
+  delete (next as { branch?: string }).branch;
+  return next;
+}
+
+/**
+ * Said when branches.create or branches.checkout moved this connection onto a
+ * branch: every later call on the same connection without `branch` goes
+ * there, including another agent's that shares it. Previews pin the branch
+ * they ran on into apply_with, so an apply never follows a later switch.
+ */
+function switchedThreadNote(modelId: string, branchId: string, name: string): string {
+  const base = parseBranchModelId(modelId)?.baseModelId ?? modelId;
+  return `This connection now works on "${name}": later calls without branch (from any agent sharing this connection) read and preview there. To work elsewhere, pass branch ("main", a branch name or id) or model_id "${base}~${branchId}" explicitly; previews pin their branch into apply_with.`;
+}
+
+/** What a waiting approval compares with later changes: the ids it changes and the ids its script named to read (null past MAX_TOUCHED_IDS). */
+function touchedIdsOf(changedIds: readonly string[], reads: ScriptReads | undefined, selection: readonly string[]): readonly string[] | null {
+  const explicit = reads?.ids === "selection" ? selection : (reads?.ids ?? []);
+  const all = [...new Set([...changedIds, ...explicit])];
+  return all.length <= MAX_TOUCHED_IDS ? all : null;
 }
 
 function hashApprovalPreview(fields: object): string {

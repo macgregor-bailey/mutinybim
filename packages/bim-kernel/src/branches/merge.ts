@@ -28,6 +28,7 @@ import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
 import { readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
+import { danglingReferenceConflicts } from "./merge-refs";
 import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
@@ -716,6 +717,13 @@ export function threeWayMerge(
       for (let i = autoMerged.length - 1; i >= 0; i--) if (blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
     }
   }
+  // #1402: a removal one side makes must not strand records the other side still uses.
+  const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: mainSet, writes, alreadyConflicting: new Set(conflicts.map((c) => c.elementId)) });
+  if (refs.conflicts.length > 0) {
+    conflicts.push(...refs.conflicts);
+    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
   const merged = connections ? mergeConnections(base, main, connections.branch, connections.main, conflicts) : { add: [], remove: [] };
   return {
     writes,
@@ -870,6 +878,13 @@ export function resolveThreeWayMerge(
     }
   }
 
+  // A resolution that takes a removal back ("theirs") still can't strand what the receiving side uses (#1402).
+  const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: changedOnMain, writes, alreadyConflicting: new Set(remainingConflicts.map((c) => c.elementId)) });
+  if (refs.conflicts.length > 0) {
+    remainingConflicts.push(...refs.conflicts);
+    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
   return {
     writes,
     addConnections: initial.addConnections,

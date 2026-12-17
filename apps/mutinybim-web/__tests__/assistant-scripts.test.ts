@@ -612,6 +612,133 @@ test("a physical script routes to exact before/after review, with restart, light
   } finally { await client.close(); }
 }, 120_000);
 
+test("#1401: a pending approval on a person's own branch names that branch and stays approvable while Main and another branch move", async () => {
+  const owner = await signUp("branch-approver@example.test", "Branch approver");
+  const modelId = await makeModel(owner, "Branch approval example");
+  const client = await connect(await signInAssistant(owner), () => "accept");
+  const elsewhere = await connect(await signInAssistant(owner), () => "accept");
+  const reads = { levels: true, kinds: ["wall"] };
+  const branchScript = (name: string) => `import { defineScript, branches } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: ${JSON.stringify(name)}, from: "main" }); } });`;
+  const wallScript = `import { defineScript } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) {
+      const levelId = ctx.model.levels()[0].id;
+      ctx.edit({ type: "create_element", kind: "wall", elementId: "branch-wall", levelId, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { thicknessMm: 150 } });
+    } });`;
+  const land = async (who: Client, args: Body) => {
+    const preview = await call(who, "bim_run_script", args);
+    expect(preview).toMatchObject({ status: "previewed" });
+    return call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  };
+  try {
+    const started = await land(client, { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: branchScript("Architect A") } });
+    expect(started).toMatchObject({ status: "saved", branch_result: "started" });
+    const onA = `${modelId}~${(started.branch as { id: string }).id}`;
+    // No branch argument: the session is on its new branch.
+    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { reads, source: wallScript } });
+    expect(preview).toMatchObject({ status: "previewed" });
+    const args = (preview.apply_with as { args: Body }).args;
+    expect(args).toMatchObject({ model_id: onA });
+    const waiting = await call(client, "bim_apply_output", args);
+    expect(waiting).toMatchObject({ status: "not_approved" });
+    const id = String(waiting.message).match(/\/approvals\/([0-9a-f-]{36})/)?.[1];
+    if (!id) throw new Error(JSON.stringify(waiting));
+    const approveDisabled = async () => {
+      const doc = new JSDOM(await (await fetch(`${base}/approvals/${id}`, { headers: { cookie: owner } })).text());
+      try {
+        const text = doc.window.document.body.textContent ?? "";
+        return { disabled: doc.window.document.querySelector<HTMLButtonElement>('button[value="approve"]')?.disabled, stale: text.includes("The saved revision changed since this proposal"), branchLink: doc.window.document.querySelector(`a[href*="?branch="]`) !== null };
+      } finally { doc.window.close(); }
+    };
+    expect(await approveDisabled()).toEqual({ disabled: false, stale: false, branchLink: true });
+
+    // Main moves, and another person's branch moves, while it waits.
+    expect(await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: LEVEL_SCRIPT("main-later", "Main later", 6000), reads: { levels: true } } })).toMatchObject({ status: "saved" });
+    const other = await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: branchScript("Engineer B") } });
+    expect(other).toMatchObject({ status: "saved", branch_result: "started" });
+    expect(await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: LEVEL_SCRIPT("b-later", "B later", 7000), reads: { levels: true } } })).toMatchObject({ status: "saved" });
+    expect(await approveDisabled()).toEqual({ disabled: false, stale: false, branchLink: true });
+
+    // Another writer lands disjoint work on the same branch: the card says it was rebased and stays approvable.
+    expect(await land(elsewhere, { project_id: HOSTED_PROJECT_ID, model_id: onA, script: { source: LEVEL_SCRIPT("a-later", "A later", 8000), reads: { levels: true } } })).toMatchObject({ status: "saved" });
+    expect(await approveDisabled()).toEqual({ disabled: false, stale: false, branchLink: true });
+    const rebasedPage = await (await fetch(`${base}/approvals/${id}`, { headers: { cookie: owner } })).text();
+    expect(rebasedPage).toContain('data-testid="approval-rebased"');
+    expect(rebasedPage).toMatch(/Rebased onto Rev \d+/);
+
+    await approveOnPage(owner, id);
+    expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "saved", rebased_from_revision: args.base_revision });
+
+    // An overlapping change while a second card waits: a clear conflict, Approve off, and nothing lands.
+    const moveScript = (y: number) => `import { defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { levels: true, ids: ["branch-wall"] }, parameters: {}, run(ctx) {
+        const levelId = ctx.model.levels()[0].id;
+        ctx.edit({ type: "set_element_placement", elementId: "branch-wall", placement: { kind: "line", levelId, start: { x: 0, y: ${y} }, end: { x: 3000, y: ${y} }, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom" } });
+      } });`;
+    const second = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: onA, script: { source: moveScript(900) } });
+    expect(second).toMatchObject({ status: "previewed" });
+    const secondArgs = (second.apply_with as { args: Body }).args;
+    const secondWait = await call(client, "bim_apply_output", secondArgs);
+    const secondId = String(secondWait.message).match(/\/approvals\/([0-9a-f-]{36})/)?.[1];
+    if (!secondId) throw new Error(JSON.stringify(secondWait));
+    // Someone in the editor moves the same wall on the branch.
+    const branchLine = (await (await app!.models.host(modelId)).open(onA))!;
+    const branchHead = await branchLine.sequencer.head();
+    const levelId = Object.values(branchHead.elements).find((el) => el.kind === "level")!.id;
+    const moved = await branchLine.sequencer.submit({
+      idempotencyKey: "editor-moves-wall", baseRevision: branchHead.revision, clientSessionId: "editor",
+      actor: { id: "editor-person", name: "Editor person", kind: "human" },
+      command: { type: "set_element_placement", elementId: "branch-wall", placement: { kind: "line", levelId, start: { x: 0, y: 1800 }, end: { x: 3000, y: 1800 }, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom" } } as never,
+    });
+    expect(moved.status).toBe("committed");
+    const conflictPage = await (await fetch(`${base}/approvals/${secondId}`, { headers: { cookie: owner } })).text();
+    expect(conflictPage).toContain('data-testid="approval-conflict"');
+    expect(conflictPage).toContain("branch-wall");
+    expect((await post(`/approvals/${secondId}`, { decision: "approve" }, owner)).status).toBe(409);
+    const refused = await call(client, "bim_apply_output", secondArgs);
+    expect(refused).toMatchObject({ status: "stale_preview" });
+    expect(JSON.stringify(refused)).toContain("branch-wall");
+    const [base0, branchId] = onA.split("~");
+    const host = await app!.models.host(base0!);
+    expect((await (await host.open(onA))!.sequencer.head()).elements["branch-wall"]).toBeDefined();
+    expect((await app!.models.head(modelId)).elements["branch-wall"]).toBeUndefined();
+    expect((await app!.models.head(modelId)).elements["main-later"]).toBeDefined();
+    expect(branchId).toBeTruthy();
+  } finally { await client.close(); await elsewhere.close(); }
+}, 180_000);
+
+test("a collaborator's assistant finds both branches it made on a shared model, by name and id", async () => {
+  const owner = await signUp("shared-owner@example.test", "Shared owner");
+  const editorEmail = "shared-editor@example.test";
+  const editor = await signUp(editorEmail, "Shared editor");
+  const modelId = await makeModel(owner, "Shared branching example");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: editorEmail, role: "edit" });
+  const client = await connect(await signInAssistant(editor), () => "accept");
+  const branchScript = (name: string) => `import { defineScript, branches } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: ${JSON.stringify(name)}, from: "main" }); } });`;
+  const listScript = `import { defineScript, branches } from "@permitzip/bim-script";
+    export default defineScript({ kind: "report", reads: {}, parameters: {}, run(ctx) { ctx.report("list", branches.list(ctx)); } });`;
+  try {
+    const made: string[] = [];
+    for (const name of ["Editor first", "Editor second"]) {
+      const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: branchScript(name) } });
+      expect(preview).toMatchObject({ status: "previewed" });
+      const saved = await call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+      expect(saved).toMatchObject({ status: "saved", branch_result: "started" });
+      made.push((saved.branch as { id: string }).id);
+    }
+    const listed = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: listScript } });
+    const list = (listed.report as { label: string; value: { id: string; name: string }[] }[]).find((r) => r.label === "list")?.value ?? [];
+    expect(list.map((b) => b.id)).toEqual(expect.arrayContaining(made));
+    for (const target of ["Editor second", made[1]!]) {
+      const read = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: target, script: { source: listScript } });
+      expect(read).toMatchObject({ status: "reported" });
+    }
+    const summary = await call(client, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "Editor second" });
+    expect(JSON.stringify(summary)).not.toMatch(/No branch|not found|isn't/i);
+  } finally { await client.close(); }
+}, 180_000);
+
 test("exact private copy exports wait for approval and live only under their own revocable copy access", async () => {
   const ownerEmail = "main-owner@example.test";
   const authorEmail = "copy-author@example.test";
