@@ -14,7 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { BRANCH_APPROVALS_ON_MAIN_ONLY } from "@permitzip/bim-kernel";
-import { BRANCH_RULE_NOTE, LOCAL_SCHEMAS, createBimToolServer, elicitationApproval, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
+import { branchRuleApplies, BRANCH_RULE_NOTE, LOCAL_SCHEMAS, createBimToolServer, elicitationApproval, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -36,6 +36,9 @@ describe("the branch approval rule: no per-step approval on branches unless Main
   /** Every proposal the gate saw, and how many times the person was actually asked. */
   const proposals: ApprovalProposal[] = [];
   let asked = 0;
+  let copyRole: "proposal" | "private" | "unsupported" = "proposal";
+  let withdrawAtGate = false;
+  let withdrawn = false;
   const model_id = "branch-rule-demo";
   const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
 
@@ -50,10 +53,29 @@ describe("the branch approval rule: no per-step approval on branches unless Main
       mode: "elicitation",
       async decide(extra, proposal) {
         proposals.push(proposal);
+        if (withdrawAtGate && proposal.branchRule) withdrawn = true;
         return inner.decide(extra, proposal, { confirm: async () => { asked += 1; return "approved"; } });
       },
     };
-    const server = createBimToolServer({ host: { ...local, approvals: gate }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    // The local server has no per-copy identities. Supply a synthetic rights-aware
+    // lineage response, or exercise the unmodified unsupported server response.
+    const withModel: typeof local.withModel = (extra, args, work) => local.withModel(extra, args, async (session) => {
+      if (args.branch === "main" && !session.branch() && copyRole !== "unsupported") {
+        const model = session.model.bind(session);
+        session.model = () => withdrawn ? { ...model(), settings: { ...model().settings, branchApprovals: "each_step" } } : model();
+        session.lineageRequest = async () => {
+          const listed = await session.request({ type: "branch_list" });
+          if (listed.type !== "branches") throw new Error("no branch list");
+          return { type: "lineages", requestId: "fixture", lineages: listed.branches.map((b) => ({
+            id: b.branchId, state: "open", role: copyRole, name: b.name, createdAt: b.createdAt,
+            createdBy: { provider: "fixture", subject: "fixture", kind: "person" },
+            parent: { lineageId: "main", revision: b.baseRevision }, returnPolicy: "merge",
+          })) };
+        };
+      }
+      return work(session);
+    });
+    const server = createBimToolServer({ host: { ...local, withModel, approvals: gate }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     client = new Client({ name: "branch-approval-rule", version: "1.0.0" });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -94,6 +116,13 @@ describe("the branch approval rule: no per-step approval on branches unless Main
     expect((await models.head(onA))!.elements["lvl-a-59"]).toBeDefined();
     expect(proposals.at(-1)).toMatchObject({ modelId: onA, branchRule: { approvals: "none" } });
 
+    const approved = proposals.at(-1)!;
+    expect(branchRuleApplies(approved)).toBe(true);
+    expect(branchRuleApplies({ ...approved, modelId: model_id })).toBe(false);
+    expect(branchRuleApplies({ ...approved, modelId: "elsewhere~" + approved.branchRule!.branchId })).toBe(false);
+    expect(branchRuleApplies({ ...approved, projectId: "different-project" })).toBe(false);
+    expect(branchRuleApplies({ ...approved, exportDetails: ["file"] })).toBe(false);
+
     const removal = await preview(script('ctx.edit({ type: "delete_elements", ids: ["lvl-a-0"], policy: "disconnect" });', "{ levels: true }"));
     expect(removal).toMatchObject({ lands_without_approval: true });
     const removed = await applyCounting(removal);
@@ -113,6 +142,8 @@ describe("the branch approval rule: no per-step approval on branches unless Main
     onB = `${model_id}~${(b.branch as { id: string }).id}`;
     expect(await apply(await preview(levels("lvl-b", 1, 40000), { branch: "Engineer B" }))).toMatchObject({ status: "saved", approved_by: "branch_rule" });
 
+    const closing = await preview(script('branches.mergeInto(ctx, { source: "Engineer B", target: "Architect A", closeSource: true });'), { branch: "Architect A" });
+    expect(closing).not.toHaveProperty("lands_without_approval");
     const merge = await preview(script('branches.mergeInto(ctx, { source: "Engineer B", target: "Architect A", summary: "Bring B in" });'), { branch: "Architect A" });
     expect(merge).toMatchObject({ kind: "branch_action", lands_without_approval: true });
     const merged = await applyCounting(merge);
@@ -123,6 +154,25 @@ describe("the branch approval rule: no per-step approval on branches unless Main
     expect(propose).not.toHaveProperty("lands_without_approval");
     expect((await applyCounting(propose)).asked).toBe(true);
   }, 240_000);
+
+  it("keeps asking when the copy role is unknown or private and refuses a revoked dispatch", async () => {
+    try {
+      for (const role of ["private", "unsupported"] as const) {
+        copyRole = role;
+        const pending = await preview(levels("requires-review", 1, 48000), { branch: "Architect A" });
+        expect(pending).not.toHaveProperty("lands_without_approval");
+      }
+      copyRole = "proposal";
+      const waiting = await preview(levels("revoked", 1, 49000), { branch: "Architect A" });
+      expect(waiting.lands_without_approval).toBe(true);
+      withdrawAtGate = true;
+      expect(await apply(waiting)).toMatchObject({ status: "refused", nothing_changed: true });
+      expect((await models.head(onA))!.elements["revoked-0"]).toBeUndefined();
+    } finally {
+      copyRole = "proposal";
+      withdrawAtGate = withdrawn = false;
+    }
+  }, 180_000);
 
   it("is set on Main by its owner: then every branch step asks, from the next apply on", async () => {
     // A preview made while the rule was off...

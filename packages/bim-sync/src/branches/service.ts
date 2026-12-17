@@ -476,9 +476,10 @@ export class BranchService {
     if (!source || !target) throw new BranchRefusal(NO_SUCH_COPY);
     if (!branchAcceptsEdits(target.state)) throw new BranchRefusal(`Branch "${target.name}" is ${target.state}, so nothing can be merged into it. Pick an open branch.`);
     if (!branchAcceptsEdits(source.state)) throw new BranchRefusal(`Branch "${source.name}" is ${source.state}; only an open branch's work can be merged.`);
-    // Edit on the target decides (the merge changes it); reading the source is enough to carry its work.
+    // Check every write before either side changes. Carrying work needs read on the source, closing it also needs edit.
     if (who.lineage) {
       await this.requireEditOn(registry, who.lineage, target.branchId);
+      if (msg.closeSource) await this.requireEditOn(registry, who.lineage, source.branchId);
       await this.branchHistoryOf(source.branchId, who);
     } else if (!who.canWrite) {
       throw new BranchRefusal(BRANCH_EDIT_REQUIRED);

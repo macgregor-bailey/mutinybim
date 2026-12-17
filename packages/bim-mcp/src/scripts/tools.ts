@@ -69,7 +69,6 @@ import {
   type SelfClashReport,
 } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, type AgentSession } from "@permitzip/bim-sync";
-import { LINEAGE_NO_RIGHTS_WORDS } from "@permitzip/bim-sync/lineages";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
 import { BRANCH_RULE_NOTE, MAX_TOUCHED_IDS, elicitationApproval, type ApprovalIo, type ApprovalProposal, type BranchRuleGrant } from "../approvals";
 import {
@@ -1932,7 +1931,7 @@ export function approvalIo(server: McpServer): ApprovalIo {
 
 /** Lands only on the host gate's yes; the refusal when it says no. */
 async function gate(helpers: ScriptToolHost, server: McpServer, extra: unknown, proposal: ApprovalProposal, deniedBody = {}, approved?: { by?: string }): Promise<ToolResult | null> {
-  const approvals = proposal.exportDetails?.length && helpers.approvals.mode === "auto"
+  const approvals = (proposal.exportDetails?.length || proposal.changesBranchApprovals) && helpers.approvals.mode === "auto"
     ? elicitationApproval()
     : helpers.approvals;
   const decision = await approvals.decide(extra, proposal, approvalIo(server));
@@ -3041,8 +3040,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           const ok = got.check.ok && liveProblem === null && mergeProblem === null;
           const previewAct = got.output.branchAction;
-          const previewRule = ok && BRANCH_RULE_ACTIONS.has(previewAct.action)
-            ? await branchRuleFor(helpers, extra, args.project_id, previewAct.action === "merge_into" ? mergePreview?.result.target.modelId : run.head.modelId)
+          const previewRule = ok && eligibleBranchAction(previewAct)
+            ? await branchRuleFor(helpers, extra, args.project_id, run.head.modelId, mergePreview?.result)
             : undefined;
           const ownerWarning = ok && !args.level && !args.zone && got.output.branchAction.action === "rebase_from_main"
             ? await rebaseMarkupWarning(helpers, extra, args.project_id, run)
@@ -3334,8 +3333,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             if (carried.length > 0) approvalExtra = `it carries work merged from ${carried.map((n) => `"${n}"`).join(", ")}`;
           }
           // #1402: a merge between branches, or a rebase of a branch, is branch work the model's branch rule may let land without asking.
-          const ruleOn = branchAction.action === "merge_into" ? approvedMerge?.target.modelId : run.head.modelId;
-          const branchRule = BRANCH_RULE_ACTIONS.has(branchAction.action) ? await branchRuleFor(helpers, extra, normArgs.project_id, ruleOn) : undefined;
+          const branchRule = eligibleBranchAction(branchAction) ? await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, approvedMerge) : undefined;
           const ruleApproved: { by?: string } = {};
           const declined = await gate(helpers, server, extra, {
             tool: SCRIPT_APPLY_TOOL,
@@ -3356,6 +3354,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             extra,
             { project_id: normArgs.project_id, model_id: normArgs.model_id, ...(normArgs.branch !== undefined ? { branch: normArgs.branch } : {}) },
             async (session) => {
+              if (branchRule && (session.model().modelId !== run.head.modelId ||
+                  !(await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, approvedMerge)))) {
+                return { status: "refused", message: RULE_CHANGED } as const;
+              }
               if (branchAction.action === "create") {
                 return branchActions.start({
                   session,
@@ -3689,6 +3691,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(receipt || got.change.resolvedStoreys ? { expectedHeadRevision: revisionForAttempt } : {}),
           };
           let mismatchObserved: { readonly currentRevision: number; readonly modelChanged: boolean } | null = null;
+          // A grant from a previous invocation or an earlier attempt cannot
+          // authorize the write after an owner tightened the rule on Main.
+          if (branchRule && !(await branchRuleFor(helpers, extra, normArgs.project_id, runForAttempt.head.modelId))) {
+            return { editResult: json({ status: "refused", message: RULE_CHANGED, nothing_changed: true }), mismatchObserved: null };
+          }
           const editResult = await helpers.edit(
             SCRIPT_APPLY_TOOL,
             extra,
@@ -4234,7 +4241,11 @@ function touchedIdsOf(changedIds: readonly string[], reads: ScriptReads | undefi
 const SPLIT_WORDS = `Run it in parts: give the script start and count parameters (values: { start: 0, count: ${MAX_EDIT_BATCH_STEPS} }), make only items start to start + count - 1, and preview and apply each part.`;
 
 /** Branch actions an agent may take on a branch without a per-step approval under the branch rule; proposing to Main and closing always ask. */
-const BRANCH_RULE_ACTIONS: ReadonlySet<string> = new Set(["merge_into", "rebase", "rebase_from_main"]);
+function eligibleBranchAction(action: ScriptBranchAction): boolean {
+  return (action.action === "merge_into" && !action.closeSource) || action.action === "rebase" || action.action === "rebase_from_main";
+}
+
+const RULE_CHANGED = "The branch or its approval rule could not be verified again. Preview the work again. Nothing changed.";
 
 /** Whether a result is ordinary branch work the branch rule may cover: model edits only, nothing outside the model, no sign-offs or locks. */
 function branchRuleEligible(change: ScriptChangeReport, extras: { readonly exports: number; readonly analyses: number; readonly receipt: boolean }): boolean {
@@ -4247,21 +4258,23 @@ function branchRuleEligible(change: ScriptChangeReport, extras: { readonly expor
  * Read from Main's head at the time it's asked (one session on Main's
  * shared records), so the owner's change takes effect on the next apply.
  */
-async function branchRuleFor(helpers: ScriptToolHost, extra: unknown, projectId: string, ranOn: string | undefined): Promise<BranchRuleGrant | undefined> {
+async function branchRuleFor(helpers: ScriptToolHost, extra: unknown, projectId: string, ranOn: string | undefined,
+  merge?: { readonly source: BranchRef; readonly target: BranchRef } | null): Promise<BranchRuleGrant | undefined> {
   const on = ranOn ? parseBranchModelId(ranOn) : null;
-  if (!on) return undefined;
+  if (!on || (merge && (merge.target.modelId !== ranOn || merge.source.baseModelId !== on.baseModelId))) return undefined;
   try {
-    const rule = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: GLOBAL_LEVEL }, async (main) => {
-      if (branchApprovalsOf(main.model().settings) !== "none") return "each_step";
-      // Only a dev branch (a "proposal" copy, as every branch made with branches.create is): a private copy, a shop or a submittal copy keeps asking.
+    if (!(await helpers.authorize(extra, { action: "script.run", projectId })).ok) return undefined;
+    const verified = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: GLOBAL_LEVEL }, async (main) => {
+      if (main.model().modelId !== on.baseModelId || main.branch() || branchApprovalsOf(main.model().settings) !== "none") return false;
+      // An unsupported request or missing permission cannot prove the copy's
+      // role. A merge also needs proof for the copy supplying the work.
       const answer = await main.lineageRequest({ type: "lineage_list" });
-      // Refused here by the client ("local", an older server) or because the server keeps no per-copy rights for anyone it
-      // serves (a local or development server): it has no role copies, so every branch is a proposal. Any other refusal: ask.
-      if (answer.type === "request_refused") return answer.requestId === "local" || answer.reason === LINEAGE_NO_RIGHTS_WORDS ? "none" : "each_step";
-      if (answer.type !== "lineages") return "each_step";
-      return answer.lineages.find((l) => l.id === on.branchId)?.role === "proposal" ? "none" : "each_step";
+      if (answer.type !== "lineages") return false;
+      const eligible = (id: string) => answer.lineages.some((line) =>
+        line.id === id && line.parent !== null && line.state === "open" && line.role === "proposal");
+      return eligible(on.branchId) && (!merge || eligible(merge.source.branchId));
     });
-    return rule === "none" ? { branchId: on.branchId, approvals: "none" } : undefined;
+    return verified === true ? { projectId, baseModelId: on.baseModelId, branchId: on.branchId, approvals: "none" } : undefined;
   } catch (err) {
     // Unreadable rule: ask, as Main does.
     console.error("[bim-mcp] reading the branch approval rule failed; asking for approval", { modelId: on.baseModelId, err });
@@ -4313,7 +4326,11 @@ function editsProposal(
     tool: SCRIPT_APPLY_TOOL,
     projectId: args.project_id,
     modelId: args.model_id,
-    summary: `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,
+    ...(change.branchApprovalChange ? { changesBranchApprovals: true as const } : {}),
+    summary: (change.branchApprovalChange === "none"
+      ? "Allow unattended agent edits, deletes, merges and rebases on eligible development branches of this model. Main still requires approval. "
+      : change.branchApprovalChange === "each_step" ? "Require approval for every agent edit on this model’s branches. " : "") +
+      `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,
     tier: exports.length > 0 || hasAnalysisWriteback ? "ask_every_time" : change.tier.tier,
     outputEvidence,
     ...(planReview ? { planReview } : {}),

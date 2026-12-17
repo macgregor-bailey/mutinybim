@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, type BranchApprovals, canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -26,6 +26,8 @@ export interface ScriptEditChangeReport extends ScriptChangeReport {
 }
 
 export interface ScriptChangeReport {
+  /** Derived from the checked model transition, independently of the script label. */
+  readonly branchApprovalChange?: BranchApprovals;
   readonly resolvedStoreys?: readonly StoryRead[];
   readonly summary: ScriptChangeSummary;
   readonly tier: ScriptApprovalTier;
@@ -92,8 +94,10 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       else if (before && after) edits++;
       if (before && !slice.elements[id]) outside = true;
     }
-    const touchesSignoffs = output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
+    const nextRule = branchApprovalsOf(model.settings);
+    const policyChanged = nextRule !== branchApprovalsOf(head.settings);
+    const touchesSignoffs = policyChanged || output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
     const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

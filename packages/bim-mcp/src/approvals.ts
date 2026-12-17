@@ -16,6 +16,8 @@
  *   (`--approve auto`). Script edits that export files still ask.
  */
 
+import { parseBranchModelId } from "@permitzip/bim-kernel";
+
 /** Bounded linework for an exact, checked edit. Coordinates are normalized for the review canvas. */
 export interface ScriptApprovalPlan {
   readonly panels: readonly {
@@ -69,12 +71,25 @@ export interface ApprovalProposal {
    * may still ask.
    */
   readonly branchRule?: BranchRuleGrant;
+  /** Changing future approval requirements always needs explicit consent, even in a local demo. */
+  readonly changesBranchApprovals?: true;
 }
 
 /** What lets a branch result land without asking: the branch, and the rule read from Main at apply time. */
 export interface BranchRuleGrant {
+  readonly projectId: string;
+  readonly baseModelId: string;
   readonly branchId: string;
   readonly approvals: "none";
+}
+
+/** Both hosted and local gates require a grant for this exact branch and project. */
+export function branchRuleApplies(proposal: ApprovalProposal): boolean {
+  const grant = proposal.branchRule;
+  const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
+  return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
+    grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
+    !proposal.changesBranchApprovals && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
 }
 
 /** Said on a result that landed under the branch rule. */
@@ -131,7 +146,7 @@ export function elicitationApproval(): ApprovalGate {
   return {
     mode: "elicitation",
     async decide(_extra, proposal, io) {
-      if (proposal.branchRule) return { approved: true, by: "branch_rule" };
+      if (branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
       const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
       const lines = [proposal.summary, ...(proposal.reasons ?? []), ...rebased, ...(proposal.exportDetails ?? [])].join("\n");
       let answer: Awaited<ReturnType<ApprovalIo["confirm"]>>;
