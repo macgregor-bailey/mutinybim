@@ -24,7 +24,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
       titleBlock: "ansi_b_mutinybim",
     },
     { type: "add_drawing_item", itemId: "g709-frame", ownerId: sheetId, shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 235 }] },
-    { type: "add_drawing_item", itemId: "g709-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "g709-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 36.5 }, { x: 336, y: 36.5 }] },
     {
       type: "create_text_note",
       itemId: "note-g709-branch-proposals",
