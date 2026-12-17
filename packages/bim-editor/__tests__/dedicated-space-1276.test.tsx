@@ -29,3 +29,29 @@ it.each([true, false])('changing heights preserves the stored dedicated-space po
   expect(row).toHaveTextContent(legacy ? /lower suspended ceiling/ : /12 ft from the floor or to lower structure/)
   if (!legacy) expect(row).not.toHaveTextContent(/suspended ceiling/)
 })
+
+it('keeps an untouched metric cap exact and clears the inputs on reset to type', () => {
+  const type = builtinPartType('builtin:panelboard-125-208-1ph@2')
+  if (!type) throw new Error('missing panel type')
+  const m = new Model()
+  m.ok({ type: 'place_part', partId: 'lp', typeId: type.id, partType: type.definition, levelId: 'lvl-1', position: { x: 0, y: 0 }, offsetMm: 4 * FT })
+  m.ok({ type: 'set_part_clearances', id: 'lp', scope: 'instance', overrides: { dedicated_space: { structureMm: 3200 } } })
+  const form = () => {
+    const panel = m.head.elements.lp
+    if (panel?.kind !== 'part') throw new Error('missing panel')
+    return <DedicatedSpaceForm model={m.head} part={panel} canEdit editBlocked={null} submit={(command) => { m.ok(command); return null }} />
+  }
+  const { rerender } = render(form())
+  const structure = screen.getByTestId('dedicated-space-structure')
+  const ceiling = screen.getByTestId('dedicated-space-ceiling')
+  expect(structure).toHaveValue('10.5')
+  fireEvent.change(ceiling, { target: { value: '8' } })
+  fireEvent.click(screen.getByTestId('dedicated-space-save'))
+  rerender(form())
+  expect(m.head.elements.lp).toMatchObject({ clearances: { dedicated_space: { structureMm: 3200, suspendedCeilingMm: 8 * FT } } })
+  fireEvent.change(structure, { target: { value: '11' } })
+  fireEvent.click(screen.getByTestId('dedicated-space-remove'))
+  rerender(form())
+  expect(structure).toHaveValue('')
+  expect(ceiling).toHaveValue('')
+})

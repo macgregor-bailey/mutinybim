@@ -24,11 +24,18 @@ export function dedicatedSpaceOverride(extra: Pick<ClearanceOverride, 'suspended
  */
 export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }: { readonly model: ModelState; readonly part: PartInstance; readonly canEdit: boolean; readonly editBlocked: string | null; readonly submit: SubmitCommand }) {
   const zone = partClearances(model, part).find((z) => z.excludes === 'foreign_systems')
-  const [ceiling, setCeiling] = useState(zone?.suspendedCeilingMm !== undefined ? ft(zone.suspendedCeilingMm) : '')
-  const [structure, setStructure] = useState(zone?.structureMm !== undefined ? ft(zone.structureMm) : '')
+  const [ceilingDraft, setCeiling] = useState<string>()
+  const [structureDraft, setStructure] = useState<string>()
   const [error, setError] = useState<string | null>(null)
   const name = part.mark || part.id
-  const send = (overrides: Record<string, ClearanceOverride | null>, label: string) => setError(submit({ type: 'set_part_clearances', id: part.id, scope: 'instance', overrides }, label))
+  const send = (overrides: Record<string, ClearanceOverride | null>, label: string) => {
+    const issue = submit({ type: 'set_part_clearances', id: part.id, scope: 'instance', overrides }, label)
+    setError(issue)
+    if (!issue) {
+      setCeiling(undefined)
+      setStructure(undefined)
+    }
+  }
   if (!zone) {
     const { id, override } = dedicatedSpaceOverride()
     return (
@@ -47,15 +54,16 @@ export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }
   }
   const type = model.elements[part.typeId]
   const inherited = type?.kind === 'part_type' && type.definition.clearances?.some((z) => z.id === zone.id)
-  const parse = (v: string) => (v.trim() === '' ? null : Number(v))
-  const c = parse(ceiling)
-  const s = parse(structure)
+  // An untouched value keeps its original precision, even when displayed in rounded feet.
+  const heightMm = (draft: string | undefined, saved: number | undefined) => (draft === undefined ? saved ?? null : draft.trim() === '' ? null : Number(draft) * MM_PER_FT)
+  const c = heightMm(ceilingDraft, zone.suspendedCeilingMm)
+  const s = heightMm(structureDraft, zone.structureMm)
   const bad = (c !== null && (!Number.isFinite(c) || c <= 0)) || (s !== null && (!Number.isFinite(s) || s <= 0))
   const save = (e: React.FormEvent) => {
     e.preventDefault()
     if (bad) return
     const { suspendedCeilingMm: _ceiling, structureMm: _structure, ...saved } = part.clearances?.[zone.id] ?? {}
-    const override = { ...saved, ...(c !== null ? { suspendedCeilingMm: c * MM_PER_FT } : {}), ...(s !== null ? { structureMm: s * MM_PER_FT } : {}) }
+    const override = { ...saved, ...(c !== null ? { suspendedCeilingMm: c } : {}), ...(s !== null ? { structureMm: s } : {}) }
     send({ [zone.id]: Object.keys(override).length ? override : null }, `say what is above ${name}`)
   }
   return (
@@ -69,13 +77,13 @@ export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }
           <FieldLabel htmlFor={`bm-ded-ceiling-${part.id}`} className="text-xs">
             Suspended ceiling (ft above floor)
           </FieldLabel>
-          <Input id={`bm-ded-ceiling-${part.id}`} inputMode="decimal" placeholder="none" value={ceiling} onChange={(e) => setCeiling(e.target.value)} disabled={!canEdit} data-testid="dedicated-space-ceiling" />
+          <Input id={`bm-ded-ceiling-${part.id}`} inputMode="decimal" placeholder="none" value={ceilingDraft ?? (zone.suspendedCeilingMm !== undefined ? ft(zone.suspendedCeilingMm) : '')} onChange={(e) => setCeiling(e.target.value)} disabled={!canEdit} data-testid="dedicated-space-ceiling" />
         </Field>
         <Field>
           <FieldLabel htmlFor={`bm-ded-structure-${part.id}`} className="text-xs">
             Structure above (ft above floor)
           </FieldLabel>
-          <Input id={`bm-ded-structure-${part.id}`} inputMode="decimal" placeholder="from the model" value={structure} onChange={(e) => setStructure(e.target.value)} disabled={!canEdit} data-testid="dedicated-space-structure" />
+          <Input id={`bm-ded-structure-${part.id}`} inputMode="decimal" placeholder="from the model" value={structureDraft ?? (zone.structureMm !== undefined ? ft(zone.structureMm) : '')} onChange={(e) => setStructure(e.target.value)} disabled={!canEdit} data-testid="dedicated-space-structure" />
         </Field>
       </FieldGroup>
       {bad && <FieldDescription className="text-xs text-danger-600">Heights are feet above the floor, numbers above 0.</FieldDescription>}
