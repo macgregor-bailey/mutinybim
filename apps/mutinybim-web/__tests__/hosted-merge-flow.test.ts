@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFrom } from "@permitzip/bim-editor/contracts/bim/responsibilities/client";
+import { proposalReview } from "@permitzip/bim-editor/contracts/bim/merge/model";
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
 import { confirmAddress } from "../__fixtures__/invitation";
@@ -119,6 +120,8 @@ async function fixture(shared = false) {
 test("a signed-in owner must approve the preview before landing it once on durable Main", async () => {
   const { owner, projectId, modelId, branch, submit, review, proposalId, input, apply } = await fixture();
   const list = () => fetchMergesFrom(review, projectId);
+  const reviewState = async () => proposalReview((await list()).proposals[0]!);
+  expect(await reviewState()).toBe("waiting");
   expect(await list()).toMatchObject({
     viewerId: owner.id,
     proposals: [{
@@ -130,6 +133,7 @@ test("a signed-in owner must approve the preview before landing it once on durab
   const decline = { ...input, decision: "declined" as const, note: "Check the height." };
   const rejected = await decideMergePartFrom(review, projectId, proposalId, decline);
   expect(await branch.mergeRequest(apply)).toMatchObject({ type: "merge_apply_result", allLanded: false, landed: [] });
+  expect(await reviewState()).toBe("declined");
   const approval = { ...input, expectedDecisionSeq: rejected.signoffSeq };
   const accepted = await decideMergePartFrom(review, projectId, proposalId, approval);
   expect(accepted.decision).toBe("approved");
@@ -140,6 +144,7 @@ test("a signed-in owner must approve the preview before landing it once on durab
   await start();
   expect((await owner.connect(projectId)).revision()).toBe(0);
   expect(await list()).toMatchObject({ proposals: [{ id: proposalId, parts: [{ waiting: null }] }] });
+  expect(await reviewState()).toBe("approved");
   const reopened = await owner.connect(modelId);
   const result = await reopened.mergeRequest(apply);
   if (result.type !== "merge_apply_result") throw new Error(JSON.stringify(result));

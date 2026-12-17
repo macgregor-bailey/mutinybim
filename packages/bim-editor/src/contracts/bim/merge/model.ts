@@ -167,6 +167,50 @@ export interface ProposalView extends ReviewTarget {
   readonly parts: readonly PartView[]
 }
 
+export interface ProposalEvidence {
+  readonly conflicts?: readonly unknown[]
+  readonly parts?: readonly {
+    readonly waiting?: string | null
+    readonly approvers?: readonly Pick<PartApprover, "state">[]
+  }[]
+}
+
+export type ProposalReview = "pending" | "waiting" | "partly_approved" | "approved" | "declined" | "conflict"
+
+/**
+ * Describe the remaining preview, never authorize a merge. The kernel's gate
+ * (waiting === null) accounts for any-one groups. Open/partly_merged describe
+ * landing only. A host may omit decision details, even for an open proposal.
+ */
+export function proposalReview({ conflicts, parts }: ProposalEvidence): ProposalReview {
+  if (!Array.isArray(conflicts)) return "pending"
+  if (conflicts.length) return "conflict"
+  if (!Array.isArray(parts) || !parts.length) return "pending"
+  let waiting = false
+  let approved = false
+  let declined = false
+  for (const part of parts) {
+    if (!Array.isArray(part?.approvers) || !part.approvers.length) return "pending"
+    let hasApproval = false
+    let needsDecision = false
+    let hasDecline = false
+    for (const person of part.approvers) {
+      if (person?.state === "approved") hasApproval = true
+      else if (person?.state === "declined") hasDecline = true
+      else if (person?.state === "waiting" || person?.state === "stale") needsDecision = true
+      else return "pending"
+    }
+    approved ||= hasApproval
+    if (part.waiting === null && hasApproval) continue
+    if (typeof part.waiting !== "string" || !part.waiting || (!needsDecision && !hasDecline)) return "pending"
+    waiting = true
+    declined ||= hasDecline
+  }
+  if (declined) return "declined"
+  if (!waiting) return "approved"
+  return approved ? "partly_approved" : "waiting"
+}
+
 export interface ProposalViewInput extends ReviewTarget {
   readonly proposal: MergeProposalRowForView
   readonly approvals: readonly MergeApprovalRowForView[]

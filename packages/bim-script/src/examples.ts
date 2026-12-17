@@ -406,8 +406,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "branch-proposals",
-    title: "Which branches wait for merge approval",
-    builds: "Reports every hosted branch on the model, none hidden: open, merge proposed and awaiting approval (with the proposal's id and state from branches.list), merged and closed. A branch awaiting approval stays open and its changes are not on Main yet. Changes nothing.",
+    title: "Which branches have a pending merge",
+    builds: "Lists visible branches, pending proposals and partial merges. An approved proposal can still be open. Check Merges in the editor for decisions. Changes nothing.",
     topics: ["branch", "branches", "merge proposal", "awaiting approval", "pending merge", "did it merge", "lost branch", "branch status", "merged branch", "closed branch", "hosted branch"],
   },
   {

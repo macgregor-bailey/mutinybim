@@ -1622,8 +1622,14 @@ test("hosted merge proposals direct the person to the editor before offering app
       script: { reads: {}, source: `import { defineScript, branches } from "@permitzip/bim-script";
         export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ${body} } });` },
     });
-    const read = await run('ctx.report("Branch", branches.current(ctx));');
-    expect(read).toMatchObject({ status: "reported", report: [{ value: { name: "Option A", id: copy.lineage.id } }] });
+    const read = await run('ctx.report("Branch", branches.current(ctx)); ctx.report("Branches", branches.list(ctx));');
+    expect(read).toMatchObject({ status: "reported", report: [{ value: { name: "Option A", id: copy.lineage.id } }, { value: expect.any(Array) }] });
+    // This assistant cannot read the browser's decision store. Missing data must not mean "no proposals".
+    const report = read.report as [{ value: unknown }, { value: { id: string }[] }];
+    expect(report[0].value).not.toHaveProperty("proposal");
+    const listed = report[1].value.find(b => b.id === copy.lineage.id);
+    expect(listed).toBeDefined();
+    expect(listed).not.toHaveProperty("proposal");
     const proposal = await run('branches.proposeMerge(ctx, { summary: "Ready for review" });');
     expect(proposal).toMatchObject({
       status: "has_issues", kind: "branch_action", branch_action: { action: "propose_merge" },
