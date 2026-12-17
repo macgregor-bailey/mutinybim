@@ -11,7 +11,7 @@ import {
   mountPoint,
   partConvexPieces,
   partGeometryReady,
-  partHollowPrisms,
+  partExtrusionPrisms,
   partThroughRings,
   partLabelOf,
   partToWorld,
@@ -46,10 +46,9 @@ type Elements = ModelState["elements"];
  *
  * Runs use their outside envelope: the sheet-metal size plus an external
  * wrap (`runOuterSize`), the face other work has to clear. A modeled part is
- * tested by its real solid: the convex pieces of the same mesh the screen and
- * sheets draw (`partConvexPieces`), so a pipe through an air handler's hollow
- * is clear. Its feature boxes are only the broad-phase box. Simple parts, and
- * modeled ones before the geometry engine has loaded, use their primitives.
+ * tested using its resolved extrusion profiles when possible, even without a
+ * mesh provider. More complex solids use the convex pieces of the same mesh
+ * the screen and sheets draw, or their feature bounds until the engine loads.
  */
 
 const ROUND_SIDES = 12;
@@ -558,12 +557,13 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const role: BodyRole = category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
       return { role, box, pieces: () => {
         if (type.definition.model) {
-          const shell = partHollowPrisms(type.definition, el.values);
-          if (shell?.length) {
-            const pieces = placePrisms(shell, el, z);
+          const prisms = partExtrusionPrisms(type.definition, el.values);
+          if (prisms?.length) {
+            const pieces = placePrisms(prisms, el, z);
             const extras = placedIntakePrimitives(type, el);
-            if (extras.length === 0) hollowBodies.set(pieces, partThroughRings(shell).map(([entry]) => entry.map(prismPlacement(el, z))));
-            else pieces.push(...partPieces(el, extras, z));
+            const bores = partThroughRings(prisms);
+            if (extras.length > 0) pieces.push(...partPieces(el, extras, z));
+            else if (bores.length) hollowBodies.set(pieces, bores.map(([entry]) => entry.map(prismPlacement(el, z))));
             return pieces;
           }
           if (partGeometryReady()) return modeledPartPieces(type, el, z);
