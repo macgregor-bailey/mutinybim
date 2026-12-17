@@ -75,6 +75,8 @@ describe("sheetProof", () => {
     expect(imperialUnitIn("REQ ESP 0.26 in. w.g.")).toBeNull();
     expect(isNominalSize(`4" PVC`)).toBe(true);
     expect(isNominalSize(`3/4" EMT`)).toBe(true);
+    expect(isNominalSize(`5/8" meter`)).toBe(true);
+    expect(isNominalSize(`1-1/2" meter (100 gpm max)`)).toBe(true);
     expect(isNominalSize(`16"x12"`)).toBe(false);
   });
 

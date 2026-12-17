@@ -3852,6 +3852,13 @@ export default defineScript({
     topics: ["plumbing", "outfall", "sewer", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
   },
   {
+    name: "plumbing.serviceDemand",
+    summary: "Water and sewer demand for a utility service-availability letter (`plumbing.service_demand`) from a unit mix (`{ \"1BR\": 120, \"2BR\": 80 }`, or the model's unit spaces) and amenities (pool, clubhouse, fitness, retail): total WSFU, peak gpm on a demand curve, average-day gpd, meter and service size, sewer average gpd by bedroom and use, peak factor and peak flow, every rate cited and overridable (the utility's rates govern). `table` places a Utility demand summary on a sheet. Preliminary, for coordination.",
+    signature: "serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport",
+    example: layout(`    const demand = plumbing.serviceDemand(ctx, {\n      unitMix: { "1BR": 24, "2BR": 16, "3BR": 4 },\n      // Fixture units per unit: the firm's values, or leave unitTypes out to read the project's UNIT-1BR… load templates.\n      unitTypes: { "1BR": { wsfu: 5.2 }, "2BR": { wsfu: 8.4 }, "3BR": { wsfu: 8.4 } },\n      amenities: [{ kind: "pool", persons: 40, fixtures: { HB: 1 } }, { kind: "retail", area: 2400, fixtures: { "WC-FT": 1, LAV: 1 } }],\n    });\n    ctx.report("Utility demand", { peakGpm: demand.water.peakGpm, meter: demand.water.meter?.size, service: demand.water.service?.size, sewerGpd: demand.sewer.averageGpd, peakSewerGpd: demand.sewer.peakGpd, notes: demand.notes });`, '{ levels: true, calc: ["plumbing.service_demand"] }'),
+    topics: ["plumbing", "civil", "service availability", "availability letter", "will serve", "utility demand", "water demand", "sewer flow", "sewer demand", "wastewater flow", "gpd", "gallons per day", "peak gpm", "wsfu", "fixture units", "unit mix", "bedrooms", "dwelling units", "multifamily", "amenities", "pool", "clubhouse", "meter size", "water meter", "service size", "peak factor", "harmon", "hunter curve"],
+  },
+  {
     name: "plumbing.connectCombustionVent",
     summary: "Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.",
     signature: "connectCombustionVent(ctx: ScriptContext, spec: ConnectCombustionVentSpec): ConnectCombustionVentResult",
@@ -5216,6 +5223,7 @@ const authoredRecipes = defineRecipes([
       "plumbing.gasReport",
       "plumbing.waterReport",
       "plumbing.outfallReport",
+      "plumbing.serviceDemand",
       "plumbing.connectCombustionVent",
     ],
     topics: ["plumbing", "plumbing kit", "fuel gas", "hybrid gas", "dhwr", "recirculation", "cleanouts", "stack", "pipe insulation", "combustion vent", "water report", "gas report"],

@@ -21,7 +21,7 @@ export const HARMON_PEAKING_CITE: Citation = {
   edition: "2014",
   clause: "§11.243, Harmon peaking factor",
   detail: `PF = 1 + 14 / (4 + sqrt(P)), P population in thousands, bounded ${HARMON_PEAKING_MIN}–${HARMON_PEAKING_MAX}`,
-  text: "Harmon sanitary peaking factor PF = 1 + 14/(4 + sqrt(P)), Ten States Standards §11.243",
+  text: "Harmon sanitary peaking factor PF = 1 + 14/(4 + sqrt(P)), P population in thousands, Ten States Standards §11.243",
 };
 
 /** Harmon's peak factor for `population` persons: the formula's value (`raw`) and the bounded value a design uses (`clamped`). */
