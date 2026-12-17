@@ -11,9 +11,11 @@ import { toast } from 'sonner'
 import { withBranch } from '../../contracts/building-model/branch-href'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
 import { BranchBanner, type BranchRebaseConflictBanner } from './BranchBanner'
+import type { BranchApprovalControl } from './BranchApprovalDialog'
 import { BranchPicker } from './BranchPicker'
 import { branchParent, isOpenBranch, useBranches, type BranchChannel } from './useBranches'
 
+const BranchApprovalDialog = dynamic(() => import('./BranchApprovalDialog').then((m) => m.BranchApprovalDialog), { ssr: false })
 const CloseBranchDialog = dynamic(() => import('./CloseBranchDialog').then((m) => m.CloseBranchDialog), { ssr: false })
 const MergeIntoBranchDialog = dynamic(() => import('./MergeIntoBranchDialog').then((m) => m.MergeIntoBranchDialog), { ssr: false })
 const NewBranchDialog = dynamic(() => import('./NewBranchDialog').then((m) => m.NewBranchDialog), { ssr: false })
@@ -26,6 +28,7 @@ export interface BranchHeaderProps {
   readonly connected: boolean
   /** The person may edit the model (starting and closing branches needs it). */
   readonly canEdit: boolean
+  readonly approvals?: BranchApprovalControl
   /** The open session's revision (unmerged work = a branch past its base). */
   readonly revision: number | null
   readonly versionError?: string
@@ -68,7 +71,7 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, approvals, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
   const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected)
   const [mergingFrom, setMergingFrom] = useState<BranchRef | null>(null)
@@ -80,6 +83,9 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
   const current = welcomed && state.status === 'ready' ? (state.branches.find((b) => b.branchId === welcomed.branchId) ?? welcomed) : welcomed
   const listed = state.status === 'ready' ? state.branches : []
   const parent = branchParent(current, listed)
+  const [approvalChannel, setApprovalChannel] = useState<BranchChannel | null>(null)
+  const canChoose = channel && !current && connected && canEdit && approvals
+  if (approvalChannel && (!canChoose || approvalChannel !== channel)) setApprovalChannel(null)
   const [newOpen, setNewOpen] = useState(false)
   const [fromKey, setFromKey] = useState<string | undefined>(undefined)
   const [closing, setClosing] = useState<BranchRef | null>(null)
@@ -164,6 +170,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             state={state}
             onOpen={open}
             onRetry={reload}
+            {...(canChoose ? { onApprovals: () => setApprovalChannel(channel) } : {})}
             cantStartReason={canEdit ? null : CANT_START_BRANCHES}
             onNewBranch={() => {
               setFromKey(undefined)
@@ -190,6 +197,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
           />
         </div>
       ) : null}
+      {canChoose && approvalChannel === channel && <BranchApprovalDialog key={approvals.main.modelId} {...approvals} onClose={() => setApprovalChannel(null)} />}
       <NewBranchDialog
         open={newOpen}
         onOpenChange={setNewOpen}
