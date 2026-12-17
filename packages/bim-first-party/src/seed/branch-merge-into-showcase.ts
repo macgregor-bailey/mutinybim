@@ -32,7 +32,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
       titleBlock: "ansi_b_mutinybim",
     },
     { type: "add_drawing_item", itemId: "g708-frame", ownerId: sheetId, shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 235 }] },
-    { type: "add_drawing_item", itemId: "g708-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "g708-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 37 }, { x: 336, y: 37 }] },
     {
       type: "create_text_note",
       itemId: "note-g708-branch-merge-into",
@@ -46,7 +46,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph("INTEGRATE TRADES ON A SHARED BRANCH BEFORE MAIN", true),
         paragraph(`1. Run the branch-merge-into example (step "inspect"). "${SHOWCASE_TRADE_BRANCH}" lists "${SHOWCASE_UNIFIED_BRANCH}" as its parent.`),
         paragraph(`2. Step "fork" starts another trade branch from "${SHOWCASE_UNIFIED_BRANCH}" with branches.create(ctx, { name, from }).`),
-        paragraph(`3. Step "merge" merges "${SHOWCASE_TRADE_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}". The preview lists new, changed and removed records and any conflicts; a person approves it; it lands as one revision on the unified set with the same element ids.`),
+        paragraph(`3. Step "merge" merges "${SHOWCASE_TRADE_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}". The preview lists new, changed and removed records and any conflicts. Approval is required by default. The merge lands as one revision on the unified set with the same element ids.`),
         paragraph("4. A conflict (both branches changed the same field) comes back with the element id and field. Run again with resolutions: ours keeps the target, theirs takes the source."),
         paragraph("5. A second merge carries only the trade branch's newer changes. Step \"rebase\" pulls the unified set's changes into the trade branch."),
         paragraph("6. A merge into Main is refused: Main only changes through branches.proposeMerge, reviewed by the engineer of record. Main is not changed by any step on this sheet."),
