@@ -1868,12 +1868,12 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
       {item.state === "waiting" && standing?.state === "rebased" ? (
         <Alert role="status" data-testid="approval-rebased">
-          Rebased onto Rev {standing.onto}: {standing.later} later change{standing.later === 1 ? "" : "s"} landed since this proposal, and none touch what it changes or reads. You can still approve it; your assistant checks it again on the latest revision when it sends it.
+          Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
         </Alert>
       ) : null}
       {stale && standing?.state === "conflict" ? (
         <Alert variant="destructive" role="status" data-testid="approval-conflict">
-          Conflict: changes since this proposal touched what it changes ({standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}). Nothing changed from this request. Ask your assistant to preview it again.
+          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
         </Alert>
       ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
       {item.outcome ? (

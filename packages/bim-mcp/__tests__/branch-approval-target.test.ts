@@ -16,6 +16,8 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
+import { mergeIntoFields } from "../src/scripts/tools";
+
 const REPO_ROOT = resolve(__dirname, "../../..");
 type Body = Record<string, unknown>;
 
@@ -27,6 +29,18 @@ function bodyOf(result: unknown): Body {
 const script = (body: string, reads = "{}") =>
   ['import { defineScript, branches } from "@permitzip/bim-script";', "export default defineScript({", '  kind: "layout",', `  reads: ${reads},`, "  parameters: {},", "  run(ctx) {", `    ${body}`, "  },", "});", ""].join("\n");
 const level = (id: string, name: string, mm: number) => script(`ctx.edit({ type: "create_level", levelId: ${JSON.stringify(id)}, name: ${JSON.stringify(name)}, elevationMm: ${mm} });`, "{ levels: true }");
+
+it("reports a shortened dependent list even for a single conflict", () => {
+  const dependentIds = Array.from({ length: 51 }, (_, i) => `wall-${i}`);
+  const result = {
+    status: "conflict", source: {}, target: {}, creates: [], edits: [], deletes: [], autoMergedIds: [],
+    conflicts: [{ elementId: "mezzanine", kind: "deleted_on_branch", dependentIds }],
+  } as unknown as Parameters<typeof mergeIntoFields>[0];
+  expect(mergeIntoFields(result).merge_into).toMatchObject({
+    ids_truncated: true, conflicts: [{ dependentIds: dependentIds.slice(0, 50), dependentIdCount: 51 }],
+  });
+  expect(dependentIds).toHaveLength(51);
+});
 
 describe("an approval on a branch names that branch and survives work elsewhere", () => {
   let models: LocalModelServer;

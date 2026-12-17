@@ -1444,10 +1444,13 @@ export const MERGE_INTO_CONFLICTS_SHOWN = 25;
  * MERGE_INTO_IDS_SHOWN and adds `<list>_count` with the total, so the answer
  * stays a few KB. A small merge answers exactly as before.
  */
-function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
+export function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
   const cut = <T>(name: string, list: readonly T[], shown: number): Record<string, unknown> =>
     list.length <= shown ? { [name]: list } : { [name]: list.slice(0, shown), [`${name}_count`]: list.length };
-  const truncated = r.creates.length > MERGE_INTO_IDS_SHOWN || r.edits.length > MERGE_INTO_IDS_SHOWN || r.deletes.length > MERGE_INTO_IDS_SHOWN || r.autoMergedIds.length > MERGE_INTO_IDS_SHOWN || r.conflicts.length > MERGE_INTO_CONFLICTS_SHOWN;
+  const conflicts = r.conflicts.slice(0, MERGE_INTO_CONFLICTS_SHOWN);
+  const truncated = r.creates.length > MERGE_INTO_IDS_SHOWN || r.edits.length > MERGE_INTO_IDS_SHOWN ||
+    r.deletes.length > MERGE_INTO_IDS_SHOWN || r.autoMergedIds.length > MERGE_INTO_IDS_SHOWN ||
+    conflicts.length < r.conflicts.length || conflicts.some((c) => (c.dependentIds?.length ?? 0) > MERGE_INTO_IDS_SHOWN);
   return {
     merge_into: {
       status: r.status,
@@ -1460,8 +1463,11 @@ function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>
       ...cut("edits", r.edits, MERGE_INTO_IDS_SHOWN),
       ...cut("deletes", r.deletes, MERGE_INTO_IDS_SHOWN),
       ...cut("auto_merged_ids", r.autoMergedIds, MERGE_INTO_IDS_SHOWN),
-      ...cut("conflicts", r.conflicts.map((c) => (c.dependentIds && c.dependentIds.length > MERGE_INTO_IDS_SHOWN ? { ...c, dependentIds: c.dependentIds.slice(0, MERGE_INTO_IDS_SHOWN), dependentIdCount: c.dependentIds.length } : c)), MERGE_INTO_CONFLICTS_SHOWN),
-      ...(truncated ? { ids_truncated: true, ids_hint: `Lists past ${MERGE_INTO_IDS_SHOWN} ids show the first ${MERGE_INTO_IDS_SHOWN}; <list>_count is the total. Read the rest with a script (branches.list, ctx.model) on the branch.` } : {}),
+      conflicts: conflicts.map((c) => c.dependentIds && c.dependentIds.length > MERGE_INTO_IDS_SHOWN
+        ? { ...c, dependentIds: c.dependentIds.slice(0, MERGE_INTO_IDS_SHOWN), dependentIdCount: c.dependentIds.length }
+        : c),
+      ...(r.conflicts.length > conflicts.length ? { conflicts_count: r.conflicts.length } : {}),
+      ...(truncated ? { ids_truncated: true, ids_hint: `Showing up to ${MERGE_INTO_IDS_SHOWN} ids per list and ${MERGE_INTO_CONFLICTS_SHOWN} conflicts. See <list>_count or dependentIdCount for totals. Read the rest with a script (branches.list, ctx.model) on the branch.` } : {}),
       ...(r.revision !== undefined ? { revision: r.revision } : {}),
       ...(r.sourceClosed ? { source_closed: true } : {}),
     },
