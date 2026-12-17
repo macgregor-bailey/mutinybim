@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Save, ShieldCheck, Trash2 } from 'lucide-react'
-import { dedicatedSpaceZone } from '@permitzip/bim-pack-electrical'
+import { dedicatedSpaceInstance, dedicatedSpaceZone } from '@permitzip/bim-pack-electrical'
 import { partClearances, type ClearanceOverride, type ModelState, type PartInstance } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
@@ -14,18 +14,13 @@ const ft = (mm: number) => String(Math.round((mm / MM_PER_FT) * 100) / 100)
 
 /** The placed part's override that adds the NEC 110.26(E) dedicated space (the shared clearance model's dedicated variant). */
 export function dedicatedSpaceOverride(extra: Pick<ClearanceOverride, 'suspendedCeilingMm' | 'structureMm'> = {}): { readonly id: string; readonly override: ClearanceOverride } {
-  const z = dedicatedSpaceZone(null)
-  return {
-    id: z.id,
-    override: { name: z.name, purpose: z.purpose, face: z.face, depth: typeof z.depth === 'number' ? z.depth : 1828.8, excludes: 'foreign_systems', toStructure: true, endsAtSuspendedCeiling: true, ...(z.cite ? { cite: z.cite } : {}), ...extra },
-  }
+  const zone = dedicatedSpaceZone(null)
+  return { id: zone.id, override: dedicatedSpaceInstance(zone, extra) }
 }
 
 /**
- * The dedicated space above a panel (NEC 110.26(E)(1)(a)): turn it on, and say
- * what is over the panel (a suspended ceiling with removable panels, the
- * structure) so the coordination check ends the zone there. Ducts and pipes in
- * it show in Coordination with the clause.
+ * New dedicated spaces use the electrical pack's policy. Editing building
+ * heights on a saved zone preserves its existing limits and citation.
  */
 export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }: { readonly model: ModelState; readonly part: PartInstance; readonly canEdit: boolean; readonly editBlocked: string | null; readonly submit: SubmitCommand }) {
   const zone = partClearances(model, part).find((z) => z.excludes === 'foreign_systems')
@@ -38,9 +33,9 @@ export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }
     const { id, override } = dedicatedSpaceOverride()
     return (
       <div className="flex flex-col gap-1" data-testid="dedicated-space">
-        <Button variant="outline" size="sm" disabled={!canEdit} title={canEdit ? 'Ducts and pipes are kept out of the space 6 ft above it (or to the structure), as NEC 110.26(E) requires' : (editBlocked ?? undefined)} onClick={() => send({ [id]: override }, `keep the space above ${name} clear`)} data-testid="dedicated-space-add">
+        <Button variant="outline" size="sm" disabled={!canEdit} title={canEdit ? 'Check for ducts and pipes from the floor to 6 ft above the equipment or to lower structure' : (editBlocked ?? undefined)} onClick={() => send({ [id]: override }, `keep the dedicated space for ${name} clear`)} data-testid="dedicated-space-add">
           <ShieldCheck data-icon="inline-start" />
-          Keep the space above clear (NEC 110.26(E))
+          Check dedicated space (NEC 110.26(E))
         </Button>
         {error && (
           <span className="text-xs text-danger-600" role="alert">
@@ -50,6 +45,8 @@ export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }
       </div>
     )
   }
+  const type = model.elements[part.typeId]
+  const inherited = type?.kind === 'part_type' && type.definition.clearances?.some((z) => z.id === zone.id)
   const parse = (v: string) => (v.trim() === '' ? null : Number(v))
   const c = parse(ceiling)
   const s = parse(structure)
@@ -57,13 +54,15 @@ export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }
   const save = (e: React.FormEvent) => {
     e.preventDefault()
     if (bad) return
-    const { override } = dedicatedSpaceOverride({ ...(c !== null ? { suspendedCeilingMm: c * MM_PER_FT } : {}), ...(s !== null ? { structureMm: s * MM_PER_FT } : {}) })
-    send({ [zone.id]: override }, `say what is above ${name}`)
+    const { suspendedCeilingMm: _ceiling, structureMm: _structure, ...saved } = part.clearances?.[zone.id] ?? {}
+    const override = { ...saved, ...(c !== null ? { suspendedCeilingMm: c * MM_PER_FT } : {}), ...(s !== null ? { structureMm: s * MM_PER_FT } : {}) }
+    send({ [zone.id]: Object.keys(override).length ? override : null }, `say what is above ${name}`)
   }
   return (
     <form className="flex flex-col gap-2 rounded-md border p-2" onSubmit={save} data-testid="dedicated-space">
       <FieldDescription className="text-xs">
-        Dedicated space above {name}: its footprint, 6 ft up from its top or to the structure if lower, kept free of ducts and pipes ({zone.cite ?? 'NEC 110.26(E)(1)(a)'}). A suspended ceiling with removable panels ends it.
+        Check the footprint of {name} from {zone.fromFloor ? 'the floor' : 'the enclosure top'} to {ft(zone.max[2] - zone.min[2])} ft above {zone.fromFloor && !zone.depthFromFace ? 'the floor' : 'the enclosure'}{zone.toStructure && ' or to the structure if lower'} ({zone.cite ?? 'NEC 110.26(E)(1)(a)'}).{' '}
+        {zone.endsAtSuspendedCeiling ? 'This saved zone stops at a suspended ceiling. Review this limit.' : 'The check continues above removable ceiling tiles.'}
       </FieldDescription>
       <FieldGroup className="grid grid-cols-2 gap-2">
         <Field>
@@ -85,9 +84,9 @@ export function DedicatedSpaceForm({ model, part, canEdit, editBlocked, submit }
           <Save data-icon="inline-start" />
           Save
         </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={!canEdit} title={canEdit ? undefined : (editBlocked ?? undefined)} onClick={() => send({ [zone.id]: null }, `stop keeping the space above ${name} clear`)} data-testid="dedicated-space-remove">
+        <Button type="button" size="sm" variant="ghost" disabled={!canEdit || (inherited && !zone.overridden)} title={canEdit ? undefined : (editBlocked ?? undefined)} onClick={() => send({ [zone.id]: null }, `reset the dedicated space for ${name}`)} data-testid="dedicated-space-remove">
           <Trash2 data-icon="inline-start" />
-          Remove
+          {inherited ? 'Reset to type' : 'Remove'}
         </Button>
       </div>
       {error && (

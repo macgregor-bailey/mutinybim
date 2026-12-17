@@ -9,9 +9,9 @@
  * the dedicated space; version 1 stays readable, unchanged, for the models
  * that placed it.
  */
-import { localBounds, resolveConnectors, resolveGeometry, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, derivedZonesOfHost, derivedZoneTop, partClearances, localBounds, resolveConnectors, resolveGeometry, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { electricalStarterTypes, supersededElectricalStarterTypes } from "@permitzip/bim-pack-electrical";
-import { config, engineFor, FT, Model } from "../../bim-lint/__tests__/fixtures";
+import { config, engineFor, FT, linkedBuilding, Model, SUPPLY } from "../../bim-lint/__tests__/fixtures";
 
 const IN = 25.4;
 const current = electricalStarterTypes("1.0.0");
@@ -53,13 +53,13 @@ describe("version 2 wall cabinets", () => {
     expect(def.clearances?.map((z) => z.purpose)).toEqual(["working_space"]);
   });
 
-  it.each(CABINETS)("%s@2 keeps the version 1 working space and adds the NEC 110.26(E)(1)(a) dedicated space above", (base) => {
+  it.each(CABINETS)("%s@2 keeps the version 1 working space and adds the NEC 110.26(E)(1)(a) dedicated space from the floor", (base) => {
     const v1 = find(earlier, `${base}@1`);
     const v2 = find(current, `${base}@2`);
     expect(v2.clearances?.[0]).toEqual(v1.clearances?.[0]);
     expect(v2.clearances?.[1]).toMatchObject({
       id: "dedicated_space", purpose: "dedicated_space", face: "top", depth: 6 * 12 * IN,
-      excludes: "foreign_systems", toStructure: true, endsAtSuspendedCeiling: true, cite: "NEC 110.26(E)(1)(a)",
+      excludes: "foreign_systems", fromFloor: true, toStructure: true, endsAtSuspendedCeiling: false, cite: "NEC 110.26(E)(1)(a)",
     });
     // Only the heights moved: same plan, same parameters.
     expect(v2.symbol).toEqual(v1.symbol);
@@ -106,7 +106,47 @@ describe("the load center placed at 5'-0\" in a coordination run", () => {
     const [found, ...rest] = findings(model(8.5 * FT));
     expect(rest).toEqual([]);
     expect(found).toMatchObject({ rule: "dedicated-space-intrusion", elementIds: ["duct", "lp"], severity: "error" });
-    expect(found?.message).toMatch(/dedicated space above LP-1/);
+    expect(found?.message).toMatch(/dedicated space for LP-1/);
+  });
+
+  it("keeps one footprint from the floor through the top plus 6 ft on a raised level", () => {
+    const m = model(8.5 * FT);
+    m.ok({ type: "update_level", levelId: "lvl-1", elevationMm: 11 * FT });
+    m.ok({ type: "rotate_elements", ids: ["lp"], angleDeg: 90 });
+    const panel = m.head.elements.lp;
+    if (panel?.kind !== "part") throw new Error("missing panel");
+    const [region] = derivedZonesOfHost(m.head, panel, DEDICATED_SPACE_RULE);
+    if (!region) throw new Error("missing derived space");
+    const placed = partClearances(m.head, panel).find((z) => z.id === "dedicated_space");
+    expect(region.outline).toEqual(placed?.corners);
+    expect(region.name).toBe("Dedicated space");
+    expect(region.bottomMm).toBeCloseTo(11 * FT, 6);
+    expect(region.topMm).toBeCloseTo((11 + 7.5 + 6) * FT, 6);
+    expect(derivedZoneTop(region, { suspendedCeilingMm: 20 * FT, structureMm: 23 * FT })).toMatchObject({ endsAt: "structure", topMm: 23 * FT });
+    expect(partClearances(m.head, panel).find((z) => z.id === "working_space")?.topMm).toBeCloseTo(11 * FT + 78 * IN, 6);
+  });
+
+  it.each([2, 10])("flags a routed duct at %i ft below the cabinet or above removable tiles", (height) => {
+    const m = model(15 * FT);
+    m.ok({ type: "set_part_clearances", id: "lp", scope: "instance", overrides: { dedicated_space: { suspendedCeilingMm: 9 * FT, structureMm: 12 * FT } } });
+    m.duct("sa", SUPPLY, [[0, 20], [30, 20]], height);
+    const [hit, ...others] = findings(m);
+    expect(others).toEqual([]);
+    expect(hit).toMatchObject({ rule: "dedicated-space-intrusion", severity: "error" });
+    expect(hit?.message).toMatch(/Supply Air 1 .*dedicated space for LP-1 .*structure.*110\.26/);
+    expect(hit?.fix?.hint).not.toMatch(/suspended ceiling/);
+  });
+
+  it("checks past a linked ceiling and stops at a lower structural slab", () => {
+    const m = model(10 * FT);
+    const arch = linkedBuilding();
+    const ceiling = { globalId: "tile", name: "Ceiling", ifcClass: "IFCCOVERING", kind: "covering" as const, storey: "LEVEL 01", box: [0, 0, 9 * FT, 60 * FT, 40 * FT, 9.1 * FT] as const };
+    const slab = { ...ceiling, globalId: "slab", name: "Deck", ifcClass: "IFCSLAB", kind: "slab" as const, box: [0, 0, 9.5 * FT, 60 * FT, 40 * FT, 9.9 * FT] as const, hull: [0, 0, 60 * FT, 0, 60 * FT, 40 * FT, 0, 40 * FT] };
+    const platform = { ...slab, globalId: "platform", name: "Platform", box: [0, 0, FT, 60 * FT, 40 * FT, 1.1 * FT] as const };
+    const hits = (withSlab: boolean) => engineFor(m.head, [{ ...arch, elements: [...arch.elements, platform, ceiling, ...(withSlab ? [slab] : [])] }])
+      .check({ config: config({ ruleset: "issue" }) }).filter((f) => f.rule === "dedicated-space-intrusion");
+    expect(hits(false)).toHaveLength(1);
+    expect(hits(true)).toEqual([]);
   });
 
   it("a duct more than 6 ft above it is not", () => {

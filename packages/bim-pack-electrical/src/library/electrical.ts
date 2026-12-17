@@ -83,9 +83,9 @@ function lowered(d: Dim): Dim {
   return { ...d, add: (d.add ?? 0) + CABINET_V2_LIFT };
 }
 
-const CABINET_V2_NOTE = "Mounting height is the bottom of the enclosure above the level; the top is that plus the height. Working space (NEC 110.26(A)) is in front of the door; the dedicated space (110.26(E)(1)(a)) is above the enclosure.";
+const CABINET_V2_NOTE = "Mounting height is the bottom of the enclosure above the level; the top is that plus the height. Working space (NEC 110.26(A)) is in front of the door. Dedicated space (110.26(E)(1)(a)) extends from the floor to 6 ft above the enclosure or to the structure if lower.";
 
-/** Version 2 of a version-1 cabinet type: the enclosure from its insertion height up, and the NEC 110.26(E) dedicated space above it. */
+/** Version 2 of a version-1 cabinet type: the enclosure from its insertion height up, and the NEC 110.26(E) footprint from the floor. */
 function cabinetV2(v1: LibraryEntry): LibraryEntry {
   const def = v1.definition;
   return {

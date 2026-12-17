@@ -29,7 +29,7 @@ const DEFAULT_NAME: Readonly<Record<ClearancePurpose, string>> = {
   economizer_access: 'Economizer access',
   working_space: 'Working space',
   keep_out: 'Keep clear',
-  dedicated_space: 'Dedicated space above',
+  dedicated_space: 'Dedicated space',
 }
 
 function withClearances(d: Draft, zones: readonly ClearanceZone[]): Draft {
@@ -59,7 +59,7 @@ export function ClearancesPanel({ draft, canEdit, edit }: { draft: Draft; canEdi
     }
     setError(null)
     const id = freshZoneId(purpose, new Set(zones.map((z) => z.id)))
-    // NEC 110.26(E) fixes the dedicated space (the top face, 6 ft or to structure, ducts and pipes kept out); the side and depth typed here don't apply to it.
+    // NEC 110.26(E) fixes the dedicated space (floor to 6 ft above the top or to lower structure, ducts and pipes kept out); the side and depth typed here don't apply to it.
     const zone: ClearanceZone =
       purpose === 'dedicated_space'
         ? dedicatedSpaceZone(null, { id, name: DEFAULT_NAME.dedicated_space })
@@ -110,7 +110,7 @@ export function ClearancesPanel({ draft, canEdit, edit }: { draft: Draft; canEdi
               <Field orientation="horizontal">
                 <Checkbox id={`pe-zone-${z.id}-floor`} checked={z.fromFloor === true} onCheckedChange={(v) => update(z.id, (cur) => ({ ...cur, fromFloor: v === true }))} disabled={!canEdit} />
                 <FieldLabel htmlFor={`pe-zone-${z.id}-floor`} className="font-normal">
-                  Measured from the floor
+                  {z.face === 'top' && z.depthFromFace ? 'Extend down to the floor' : 'Measured from the floor'}
                 </FieldLabel>
               </Field>
             </ItemContent>

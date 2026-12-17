@@ -139,7 +139,11 @@ describe("c6x-lint-order", () => {
       ["conduit-size-unlisted", "warning", "electrical", 1, undefined, "Conduit or SE cable segment uses an unlisted trade size"],
       ["conduit-fill", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit exceeds its fill limit or cannot be verified"],
     ];
-    expect(now).toEqual([...BATCH_5C.slice(0, firstLoad), ...conduit, ...BATCH_5C.slice(firstLoad)]);
+    // Floor-to-top dedicated spaces include the footprint beneath raised cabinets.
+    const baseline = BATCH_5C.map((row): Row => row[0] === "dedicated-space-intrusion"
+      ? ["dedicated-space-intrusion", "error", "clearance", 1, undefined, "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"]
+      : row);
+    expect(now).toEqual([...baseline.slice(0, firstLoad), ...conduit, ...baseline.slice(firstLoad)]);
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });
 

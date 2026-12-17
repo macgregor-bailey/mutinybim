@@ -660,10 +660,10 @@ export default defineScript({
 
 ## PartBuilder.clearance
 
-Space kept clear in front of a face (service_access, combustible, economizer_access, working_space, keep_out, dedicated_space, mechanical.airflow — or shorthand "airflow" when the mechanical add-on is loaded); never solid, checked by clash.
+Space kept clear in front of a face (service_access, combustible, economizer_access, working_space, keep_out, dedicated_space, mechanical.airflow — or shorthand "airflow" when the mechanical add-on is loaded); never solid, checked by clash. On a top face, fromFloor starts at the floor. Add depthFromFace to measure depth above the part top.
 
 ```ts
-clearance(zone: { id: string; name: string; purpose: string; face: Face; depth: Length; width?: Length; height?: Length; fromFloor?: boolean }): PartBuilder
+clearance(zone: { id: string; name: string; purpose: string; face: Face; depth: Length; width?: Length; height?: Length; fromFloor?: boolean; depthFromFace?: boolean }): PartBuilder
 ```
 
 Topics: clearance, service access, working space, keep clear, airflow

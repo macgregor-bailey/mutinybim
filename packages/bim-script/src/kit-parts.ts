@@ -610,6 +610,7 @@ const PART_CLEARANCE_OPTIONS = knownOptionKeys<{
   readonly width?: Length;
   readonly height?: Length;
   readonly fromFloor?: boolean;
+  readonly depthFromFace?: boolean;
 }>({
   id: true,
   name: true,
@@ -619,6 +620,7 @@ const PART_CLEARANCE_OPTIONS = knownOptionKeys<{
   width: true,
   height: true,
   fromFloor: true,
+  depthFromFace: true,
 });
 
 const PART_CONNECTOR_ON_FACE_OPTIONS = knownOptionKeys<ConnectorOnFace>({
@@ -1264,7 +1266,7 @@ export class PartBuilder {
   }
 
   /** Space kept clear in front of a face (service access, combustibles, working space, airflow); never solid. */
-  clearance(zone: { readonly id: string; readonly name: string; readonly purpose: string; readonly face: Face; readonly depth: Length; readonly width?: Length; readonly height?: Length; readonly fromFloor?: boolean }): this {
+  clearance(zone: { readonly id: string; readonly name: string; readonly purpose: string; readonly face: Face; readonly depth: Length; readonly width?: Length; readonly height?: Length; readonly fromFloor?: boolean; readonly depthFromFace?: boolean }): this {
     assertKnownOptions(zone, PART_CLEARANCE_OPTIONS, "PartBuilder.clearance");
     if (!(CLEARANCE_FACES as readonly string[]).includes(zone.face)) throw new PartBuildError(`A clearance goes on a face: ${CLEARANCE_FACES.join(", ")}.`);
     let purpose = zone.purpose;
@@ -1283,6 +1285,7 @@ export class PartBuilder {
       ...(zone.width !== undefined ? { width: mm(zone.width, `${zone.name} width`) } : {}),
       ...(zone.height !== undefined ? { height: mm(zone.height, `${zone.name} height`) } : {}),
       ...(zone.fromFloor ? { fromFloor: true } : {}),
+      ...(zone.depthFromFace ? { depthFromFace: true } : {}),
     });
     return this;
   }
