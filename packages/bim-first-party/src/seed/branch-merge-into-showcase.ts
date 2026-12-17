@@ -51,7 +51,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph("5. A second merge carries only the trade branch's newer changes. Step \"rebase\" pulls the unified set's changes into the trade branch."),
         paragraph("6. A merge into Main is refused: Main only changes through branches.proposeMerge, reviewed by the engineer of record. Main is not changed by any step on this sheet."),
         paragraph(`7. Merge "${SHOWCASE_LEVELS_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}": it removes the G-708 mezzanine level, but the unified set drew a wall on it after the branch started. The preview is a conflict on the level with the wall's id in dependentIds, and nothing lands; ours keeps the level. A merge never leaves walls or slabs on a level that is gone.`),
-        paragraph("8. Branch approvals, like a protected branch: on this model an agent's edits, merges between branches and rebases on a branch land without a per-step approval (the preview says lands_without_approval). Main always asks, and so do sign-offs, exports, proposeMerge and close. The model's owner turns per-step approval on for every branch with branches.setApprovals(ctx, { approvals: \"each_step\" }) on Main; anyone else is refused."),
+        paragraph("8. Branch approvals. Agent work asks for approval by default. On Main the owner can allow unattended edits, deletes, merges and rebases on verified development branches with branches.setApprovals. The preview says lands_without_approval. Main, sign-offs, exports and closing a branch still ask."),
       ],
     },
   ];

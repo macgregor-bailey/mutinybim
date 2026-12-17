@@ -1,10 +1,11 @@
 /**
  * The branch approval rule (#1402), like a protected-branch setting.
  *
- * Main always asks a person before an agent's change lands. On a model whose
- * owner hasn't turned per-step approval on (the default), an agent's ordinary
- * work on a branch lands without a card: edits of any size, deletes, merges
- * between branches and rebases; its preview says `lands_without_approval`.
+ * By default a person approves every step. On Main a model manager may
+ * enable unattended agent work for all authorized editors on all verified
+ * development branches. This includes edits of any size, deletes, merges
+ * into the active development branch and rebases. The preview then says
+ * `lands_without_approval`. Main still requires a person’s approval.
  * Sign-offs and locks, library writes, file exports, `branches.proposeMerge`
  * and `branches.close` ask every time whatever the rule.
  *
@@ -34,8 +35,8 @@ export default defineScript({
     approvals: {
       type: "choice", label: "Branches", default: "each_step",
       choices: [
-        { value: "each_step", label: "Ask a person at each step" },
-        { value: "none", label: "No per-step approval (the default)" },
+        { value: "each_step", label: "Ask a person at each step (default)" },
+        { value: "none", label: "Allow unattended edits, deletes, merges and rebases on all eligible development branches" },
       ],
     },
   },
@@ -43,15 +44,16 @@ export default defineScript({
     const rule = approvals === "none" ? "none" : "each_step";
     if (step === "set") {
       branches.setApprovals(ctx, { approvals: rule });
-      ctx.label(rule === "none" ? "Branches: no per-step approval" : "Branches: ask at each step");
+      ctx.label(rule === "none" ? "Allow unattended work on all eligible development branches" : "Branches: ask at each step");
       return;
     }
     const current = branches.approvals(ctx);
     ctx.report("Branch approval rule", {
       approvals: current,
       on: branches.current(ctx)?.name ?? "Main",
+      scope: branches.current(ctx) ? "Branch snapshot only. Inspect Main for the current rule." : "Current model policy",
       meaning: current === "none"
-        ? "Agent edits, merges between branches and rebases on a branch land without a per-step approval. Main always asks."
+        ? "Unattended agent work is enabled on eligible development branches, including deletes, merges and rebases. Main always asks."
         : "Every agent result on a branch asks a person, as on Main.",
     });
   },

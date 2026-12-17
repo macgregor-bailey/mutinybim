@@ -619,8 +619,6 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const found = modelId ? await accessTo(modelId) : null;
         if (modelId && !found) return { approved: false, message: `Not applied: ${NOT_YOURS}` };
         if (found?.access === "view") return { approved: false, message: `Not applied: ${viewOnlyWords(found.model.name)}` };
-        // #1402: the tool read Main's branch rule at apply time; ordinary work on a branch this person may edit lands without a per-step card.
-        if (found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
         const where = found ? found.model.name : LIBRARY_NAME;
         const displayed = { tool: proposal.tool, modelId, summary: proposal.summary, reasons: proposal.reasons ?? [], ...(proposal.previewBinding ? { previewBinding: proposal.previewBinding } : {}), ...(proposal.reviewedActionReceipt ? { reviewedActionReceipt: proposal.reviewedActionReceipt } : {}) };
         // Keep the checked identity in the retry key. Similar-looking actions
@@ -646,6 +644,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         const prior = await reviewReturned();
         if (prior) return prior;
+        // Enabling unattended work does not overturn an explicit return for changes.
+        if (found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
         const inCall = proposal.previewBinding ? approvedInCall.getStore() : undefined;
         const retry = await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key, inCall !== undefined));
         if (retry) {

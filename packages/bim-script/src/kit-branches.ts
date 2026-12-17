@@ -48,10 +48,10 @@ export interface BranchDiscardSpec {
 
 export interface BranchApprovalsSpec {
   /**
-   * `"none"` (the default on a new model): an agent's ordinary edits, merges
-   * between branches and rebases on any branch land without a per-step
-   * approval, for anyone who may edit that branch. `"each_step"`: a person
-   * approves every result on a branch, as on Main.
+   * `"each_step"` (default) asks a person to approve branch work. An owner
+   * choosing `"none"` allows authorized editors' agents to work unattended
+   * on all verified development branches, including deletes, merges into
+   * the active development branch and rebases. Closure always asks.
    */
   readonly approvals: BranchApprovals;
 }
@@ -261,7 +261,7 @@ export const branches = {
 
   /**
    * Requests pulling the parent's latest changes into the current open branch (#1339): its parent branch, or Main
-   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. A person approves it.
+   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. The branch approval rule applies.
    */
   rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void {
     const onto = spec?.onto;
@@ -279,7 +279,7 @@ export const branches = {
   /**
    * Requests merging one hosted branch into another (#1339): `source` (default: the current branch) into `target`.
    * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts;
-   * a person approves every merge, which lands as one revision on the target. Resolve conflicts with `resolutions`
+   * the branch approval rule applies. Each merge lands as one revision on the target. Resolve conflicts with `resolutions`
    * (`ours` = target, `theirs` = source, `custom` = `value`).
    */
   mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void {
@@ -343,7 +343,7 @@ export const branches = {
 
   /**
    * The branch approval rule in force (#1402), read on Main: `"none"` lets
-   * agent edits on branches land without a per-step approval, `"each_step"`
+   * agent edits on branches land without a per-step approval, `"each_step"` (default)
    * asks a person for each. Main always asks. On a branch this reads the
    * value Main had when the branch started; previews say the rule in force.
    */
@@ -353,7 +353,7 @@ export const branches = {
 
   /**
    * Main's owner only (a model manager): turn per-step approval on branches
-   * on (`"each_step"`) or off (`"none"`), like a protected-branch rule. Run it
+   * on (default `"each_step"`) or off (`"none"`) for all eligible development branches. Run it
    * on Main; a person approves it, it lands as one revision in Main's
    * history, and anyone else is refused by the model server. No-op when the
    * rule is already `approvals`. Sign-offs and locks, library writes, file

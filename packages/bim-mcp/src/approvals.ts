@@ -66,7 +66,7 @@ export interface ApprovalProposal {
   /**
    * Set when the model's branch approval rule lets this result land without
    * a per-step approval (#1402): an ordinary result on a branch, never Main,
-   * and Main's owner hasn't turned per-step approval on. A gate lands it
+   * and Main's owner has allowed unattended work. A gate lands it
    * without asking (`by: "branch_rule"`) after its own access checks; a gate
    * may still ask.
    */
@@ -93,7 +93,7 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
 }
 
 /** Said on a result that landed under the branch rule. */
-export const BRANCH_RULE_NOTE = "Landed without a per-step approval: on this model, agent edits on branches don't wait for a person at each step (Main's owner can turn that on with branches.setApprovals). Main still asks.";
+export const BRANCH_RULE_NOTE = "Landed without a per-step approval: the model owner enabled unattended work on eligible development branches with branches.setApprovals. Main still asks.";
 
 /** Touched ids an approval carries at most; past this a host treats any later change as stale. */
 export const MAX_TOUCHED_IDS = 5000;

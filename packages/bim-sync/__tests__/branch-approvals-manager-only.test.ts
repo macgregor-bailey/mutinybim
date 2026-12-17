@@ -25,7 +25,7 @@ const MODEL = "sample-office";
 const MANAGER = "11111111-1111-4111-8111-111111111111";
 const EDITOR = "22222222-2222-4222-8222-222222222222";
 const human = (id: string, name: string): Actor => ({ id, name, kind: "human" });
-const TURN_ON: Command = { type: "set_branch_approvals", approvals: "each_step", expected: "none" };
+const ALLOW_UNATTENDED: Command = { type: "set_branch_approvals", approvals: "none", expected: "each_step" };
 
 const empty = (modelId: string): ModelState => ({ modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS });
 
@@ -59,22 +59,22 @@ async function page(env: Awaited<ReturnType<typeof setup>>, actor: Actor, userId
 }
 
 describe("the branch approval rule is the model owner's to change (#1402)", () => {
-  it("defaults to no per-step approval on branches", () => {
-    expect(branchApprovalsOf(DEFAULT_SETTINGS)).toBe("none");
+  it("requires approval on an unconfigured model", () => {
+    expect(branchApprovalsOf(DEFAULT_SETTINGS)).toBe("each_step");
   });
 
-  it("a manager turns per-step approval on; an editor and an editor's agent are refused", async () => {
+  it("only a manager can opt in to unattended branch edits", async () => {
     const env = await setup();
     const editor = await page(env, human(EDITOR, "Editor"), EDITOR, "editor");
-    editor.client.submit(TURN_ON);
+    editor.client.submit(ALLOW_UNATTENDED);
     await settle();
     expect(editor.outcomes[0]).toMatchObject({ status: "rejected", error: { message: BRANCH_APPROVALS_MANAGER_ONLY } });
 
     const agent = await page(env, agentActor(EDITOR, "run-1", "Agent"), EDITOR, "agent");
-    agent.client.submit(TURN_ON);
+    agent.client.submit(ALLOW_UNATTENDED);
     await settle();
     expect(agent.outcomes[0]).toMatchObject({ status: "rejected", error: { message: BRANCH_APPROVALS_MANAGER_ONLY } });
-    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none");
+    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("each_step");
 
     // Control: the editor's ordinary edits still land.
     editor.client.submit({ type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: 4000 });
@@ -82,24 +82,24 @@ describe("the branch approval rule is the model owner's to change (#1402)", () =
     expect(editor.outcomes[1]?.status).toBe("committed");
 
     const manager = await page(env, human(MANAGER, "Manager"), MANAGER, "manager");
-    manager.client.submit(TURN_ON);
+    manager.client.submit(ALLOW_UNATTENDED);
     await settle();
     expect(manager.outcomes[0]?.status).toBe("committed");
-    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("each_step");
+    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none");
 
     // Nor can an editor turn it back off.
-    editor.client.submit({ type: "set_branch_approvals", approvals: "none", expected: "each_step" });
+    editor.client.submit({ type: "set_branch_approvals", approvals: "each_step", expected: "none" });
     await settle();
     expect(editor.outcomes[2]).toMatchObject({ status: "rejected", error: { message: BRANCH_APPROVALS_MANAGER_ONLY } });
-    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("each_step");
+    expect(branchApprovalsOf((await env.sequencer.head()).settings)).toBe("none");
   });
 
   it("is set on Main only, against the rule in force", () => {
-    const onBranch = executeCommand(empty(`${MODEL}~b1`), TURN_ON);
+    const onBranch = executeCommand(empty(`${MODEL}~b1`), ALLOW_UNATTENDED);
     expect(onBranch).toMatchObject({ ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_ON_MAIN_ONLY } });
-    const stale = executeCommand(empty(MODEL), { type: "set_branch_approvals", approvals: "none", expected: "each_step" });
+    const stale = executeCommand(empty(MODEL), { type: "set_branch_approvals", approvals: "each_step", expected: "none" });
     expect(stale).toMatchObject({ ok: false, error: { code: "conflict" } });
-    const on = executeCommand(empty(MODEL), TURN_ON);
-    expect(on.ok && branchApprovalsOf(on.model.settings)).toBe("each_step");
+    const on = executeCommand(empty(MODEL), ALLOW_UNATTENDED);
+    expect(on.ok && branchApprovalsOf(on.model.settings)).toBe("none");
   });
 });

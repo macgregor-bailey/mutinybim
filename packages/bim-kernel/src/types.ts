@@ -608,22 +608,22 @@ export interface ModelSettings {
    * Whether an agent's script results on this model's branches wait for a
    * person's approval at each step (`branchApprovalsOf`). Read from Main
    * only, set on Main by a model manager (its owner) with
-   * `set_branch_approvals`; Main itself always asks. Absent: "none".
+   * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
    */
   readonly branchApprovals?: BranchApprovals;
 }
 
 /**
  * The branch approval rule (#1402): "none" lets an agent's ordinary model
- * edits on a branch land without a per-step approval, for anyone who may edit
+ * edits on a verified development branch land without a per-step approval, for anyone who may edit
  * that branch; "each_step" asks a person for every result, as on Main.
  * Sign-offs and locks, writes outside the model, file exports, proposing a
  * merge to Main and closing a branch always ask.
  */
 export type BranchApprovals = "each_step" | "none";
 
-/** Dev branches skip per-step approval unless Main's owner turned it on. */
-export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "none";
+/** Existing and new models require approval until the owner opts in on Main. */
+export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "each_step";
 
 /** The branch approval rule in force on a model, read from its Main settings. */
 export function branchApprovalsOf(settings: Pick<ModelSettings, "branchApprovals"> | undefined): BranchApprovals {

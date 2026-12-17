@@ -648,8 +648,6 @@ test("#1401: a pending approval on a person's own branch names that branch and s
     return call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
   };
   try {
-    // This model's owner asks for a person's approval at each step on branches (#1402); the default lands branch work without a card.
-    expect(await land(client, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: APPROVALS_SCRIPT("each_step") } })).toMatchObject({ status: "saved" });
     const started = await land(client, { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: branchScript("Architect A") } });
     expect(started).toMatchObject({ status: "saved", branch_result: "started" });
     const onA = `${modelId}~${(started.branch as { id: string }).id}`;
@@ -726,7 +724,7 @@ test("#1401: a pending approval on a person's own branch names that branch and s
   } finally { await client.close(); await elsewhere.close(); }
 }, 180_000);
 
-test("#1402: by default an assistant's branch edit lands without an approval card; only the model's owner turns per-step approval on", async () => {
+test("#1402: the owner must opt into unattended development work and can revoke it", async () => {
   const owner = await signUp("rule-owner@example.test", "Rule owner");
   const editorEmail = "rule-editor@example.test";
   const editor = await signUp(editorEmail, "Rule editor");
@@ -746,6 +744,13 @@ test("#1402: by default an assistant's branch edit lands without an approval car
     const started = await call(editorClient, "bim_apply_output", (preview.apply_with as { args: Body }).args);
     expect(started).toMatchObject({ status: "saved", branch_result: "started" });
     const onBranch = `${modelId}~${(started.branch as { id: string }).id}`;
+
+    const before = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { reads, source: wallScript("protected") } });
+    expect(before).toMatchObject({ status: "previewed" });
+    expect(before).not.toHaveProperty("lands_without_approval");
+    const enable = await call(ownerClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: APPROVALS_SCRIPT("none") } });
+    expect(enable).toMatchObject({ status: "previewed", approval: "ask_every_time" });
+    expect(await call(ownerClient, "bim_apply_output", (enable.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
 
     // A wall with a plan review: on Main it waits for the approvals page; on the editor's branch it lands.
     const wall = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { reads, source: wallScript("rule-wall") } });

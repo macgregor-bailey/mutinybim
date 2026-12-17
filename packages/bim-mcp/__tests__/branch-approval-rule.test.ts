@@ -1,13 +1,8 @@
 /**
  * @jest-environment node
  *
- * The branch approval rule (#1402), like a protected-branch setting: Main
- * always asks a person; on a model whose owner hasn't turned per-step
- * approval on (the default), an agent's ordinary work on a branch lands
- * without a card: edits of any size, deletes, merges between branches and
- * rebases. Proposing to Main, closing a branch and sign-off steps still
- * ask. The owner turns it on with branches.setApprovals on Main; from then
- * on every branch step asks, starting with the next apply.
+ * Model managers can explicitly enable unattended work on verified open
+ * development branches. Main, policy changes and closure stay gated.
  */
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -30,7 +25,7 @@ const script = (body: string, reads = "{}") =>
 const levels = (prefix: string, count: number, from: number) =>
   script(`for (let i = 0; i < ${count}; i++) ctx.edit({ type: "create_level", levelId: \`${prefix}-\${i}\`, name: \`${prefix} \${i}\`, elevationMm: ${from} + i * 100 });`, "{ levels: true }");
 
-describe("the branch approval rule: no per-step approval on branches unless Main's owner turns it on", () => {
+describe("the branch approval rule: unattended work only after owner opt-in", () => {
   let models: LocalModelServer;
   let client: Client;
   /** Every proposal the gate saw, and how many times the person was actually asked. */
@@ -106,6 +101,13 @@ describe("the branch approval rule: no per-step approval on branches unless Main
     const created = await applyCounting(await preview(script('branches.create(ctx, { name: "Architect A" });'), { branch: "main" }));
     expect(created.result).toMatchObject({ status: "saved", branch_result: "started" });
     onA = `${model_id}~${(created.result.branch as { id: string }).id}`;
+
+    const protectedByDefault = await preview(levels("initial-protected", 1, 60000), { branch: "Architect A" });
+    expect(protectedByDefault).not.toHaveProperty("lands_without_approval");
+    const enable = await preview(script('branches.setApprovals(ctx, { approvals: "none" }); ctx.label("Library");'), { branch: "main" });
+    expect(enable).toMatchObject({ approval: "ask_every_time" });
+    expect(await applyCounting(enable)).toMatchObject({ asked: true, result: { status: "saved" } });
+    expect(proposals.at(-1)).toMatchObject({ changesBranchApprovals: true, summary: expect.stringContaining("unattended") });
 
     // 60 new levels on the branch: more than a session approval may cover, still no card.
     const big = await preview(levels("lvl-a", 60, 20000));

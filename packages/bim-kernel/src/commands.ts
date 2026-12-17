@@ -15,9 +15,9 @@ import { parseBranchModelId } from "./branches/types";
 /** Why `set_branch_approvals` is refused on a branch: the rule belongs to Main and its owner. */
 export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on Main by the model's owner, not on a branch. Switch to Main to change it.";
 
-/** The rule in words: "land agent edits without a per-step approval" or "ask a person at each step". */
+/** The rule in words: "allow unattended agent edits, deletes, merges and rebases on eligible development branches" or "ask a person at each step". */
 export function branchApprovalsWords(rule: BranchApprovals): string {
-  return rule === "none" ? "land agent edits without a per-step approval" : "ask a person to approve each agent step";
+  return rule === "none" ? "allow unattended agent edits, deletes, merges and rebases on eligible development branches" : "ask a person to approve each agent step";
 }
 import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
@@ -99,8 +99,8 @@ const editStepOptions = strictCommands([
   }),
   z.object({
     type: z.literal("set_branch_approvals"),
-    approvals: branchApprovalsSchema.describe("each_step: every agent result on a branch asks a person; none: ordinary edits on a branch land without a per-step approval"),
-    expected: branchApprovalsSchema.describe("The rule in force now (none on a model that never set it)"),
+    approvals: branchApprovalsSchema.describe("each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches"),
+    expected: branchApprovalsSchema.describe("The rule in force now (each_step on a model that never set it)"),
   }),
   z.object({
     type: z.literal("move_wall"),

@@ -13,8 +13,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
-- [`branches.setApprovals`](#branchessetapprovals): Main's owner only: the model's branch approval rule, like a protected-branch setting. `"none"` (the default): an agent's ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval for anyone who may edit that branch, and its preview says `lands_without_approval: true`. `"each_step"`: a person approves every result on a branch, as on Main.
-- [`branches.approvals`](#branchesapprovals): Reads the branch approval rule on Main: `"none"` (agent edits on branches land without a per-step approval) or `"each_step"`.
+- [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
+- [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 - [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
@@ -191,7 +191,7 @@ export default defineScript({
 
 ## branches.mergeInto
 
-Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
+Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). Each merge lands as one revision on the target, keeping element ids. Approval is required unless the owner allows unattended merges between verified development branches into the active branch. Closing the source always asks. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
 
 ```ts
 mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
@@ -226,7 +226,7 @@ export default defineScript({
 
 ## branches.setApprovals
 
-Main's owner only: the model's branch approval rule, like a protected-branch setting. `"none"` (the default): an agent's ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval for anyone who may edit that branch, and its preview says `lands_without_approval: true`. `"each_step"`: a person approves every result on a branch, as on Main. Main always asks. Sign-offs and locks, library writes, file exports, `proposeMerge` and `close` ask every time whatever the rule. Run on Main; a person approves it and it lands as one revision in Main's history; the model server refuses it from anyone who doesn't manage the model. `branches.approvals(ctx)` reads the rule on Main.
+A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.
 
 ```ts
 setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
@@ -245,9 +245,9 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    // On Main, as the model's owner: ask a person at each step on every branch.
-    branches.setApprovals(ctx, { approvals: "each_step" });
-    ctx.label("Ask for approval at each step on branches");
+    // On Main, as the model's owner: allow unattended edits on eligible development branches.
+    branches.setApprovals(ctx, { approvals: "none" });
+    ctx.label("Allow unattended work on eligible development branches");
   },
 });
 ```
@@ -256,7 +256,7 @@ export default defineScript({
 
 ## branches.approvals
 
-Reads the branch approval rule on Main: `"none"` (agent edits on branches land without a per-step approval) or `"each_step"`. On a branch it reads the value Main had when the branch started; a preview's `lands_without_approval` says the rule in force.
+Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches. A branch may hold an older copy of the rule. Check `lands_without_approval` in the preview.
 
 ```ts
 approvals(ctx: ScriptContext): BranchApprovals

@@ -94,8 +94,7 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
   beforeAll(async () => {
     installFirstPartyAddOns();
     models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
-    // This model's owner asks a person at each step on branches (#1402), so every merge asks; the default is covered in branch-approval-rule.test.ts.
-    await models.seed({ ...starterModel(model_id), settings: { ...starterModel(model_id).settings, branchApprovals: "each_step" } });
+    await models.seed(starterModel(model_id));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "ask" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     client = new Client({ name: "branch-merge-into", version: "1.0.0" }, { capabilities: { elicitation: {} } });

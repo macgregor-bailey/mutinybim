@@ -4254,7 +4254,7 @@ function branchRuleEligible(change: ScriptChangeReport, extras: { readonly expor
 
 /**
  * The branch rule for a result that lands on `ranOn` (#1402): set when
- * `ranOn` is a branch and Main's owner hasn't turned per-step approval on.
+ * `ranOn` is a branch and Main's owner has explicitly allowed unattended work.
  * Read from Main's head at the time it's asked (one session on Main's
  * shared records), so the owner's change takes effect on the next apply.
  */
@@ -4271,7 +4271,7 @@ async function branchRuleFor(helpers: ScriptToolHost, extra: unknown, projectId:
       const answer = await main.lineageRequest({ type: "lineage_list" });
       if (answer.type !== "lineages") return false;
       const eligible = (id: string) => answer.lineages.some((line) =>
-        line.id === id && line.parent !== null && line.state === "open" && line.role === "proposal");
+        line.id === id && Boolean(line.parent?.lineageId) && line.state === "open" && line.role === "proposal");
       return eligible(on.branchId) && (!merge || eligible(merge.source.branchId));
     });
     return verified === true ? { projectId, baseModelId: on.baseModelId, branchId: on.branchId, approvals: "none" } : undefined;
@@ -4284,7 +4284,7 @@ async function branchRuleFor(helpers: ScriptToolHost, extra: unknown, projectId:
 
 /** Fields a preview carries when its result would land under the branch rule. */
 function branchRuleFields(rule: BranchRuleGrant | undefined): Record<string, unknown> {
-  return rule ? { lands_without_approval: true, approval_rule: "On this model, agent edits on branches land without a per-step approval (Main's owner sets this with branches.setApprovals). bim_apply_output still re-runs and re-checks it." } : {};
+  return rule ? { lands_without_approval: true, approval_rule: "The owner enabled unattended work on eligible development branches with branches.setApprovals. bim_apply_output still re-runs and re-checks it." } : {};
 }
 
 function hashApprovalPreview(fields: object): string {
