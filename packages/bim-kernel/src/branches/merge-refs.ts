@@ -16,8 +16,7 @@
  * they reference; never a model scan.
  */
 import type { BimElement, ElementId } from "../types";
-import { asElementId } from "../types";
-import { mergeElementName } from "./merge";
+import { mergeReferencedIds } from "./merge-deps";
 import type { ElementAt, MergeConflict, MergeWrite } from "./merge-types";
 
 /** Ids a conflict names in its words before "and N more". */
@@ -27,43 +26,17 @@ function live(el: BimElement | null | undefined): el is BimElement {
   return el !== null && el !== undefined && !("deleted" in el && el.deleted === true);
 }
 
-function idAt(value: unknown, key: string): ElementId | null {
-  if (typeof value !== "object" || value === null || !(key in value)) return null;
-  const v: unknown = Reflect.get(value, key);
-  return typeof v === "string" && v !== "" ? asElementId(v) : null;
+function textField(el: BimElement | null, key: "mark" | "name" | "label"): string | null {
+  if (el === null || !(key in el)) return null;
+  const value: unknown = Reflect.get(el, key);
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
-/**
- * What a record stands on: its host, type, system and level, and the level
- * its placement, anchor or partition names. Paper references (a markup's
- * sheet, a tag's view) are left out: the kernel keeps such a record and
- * reports it as orphaned (#1180), so a merge does the same.
- */
-export function mergeReferencedIds(el: BimElement): ElementId[] {
-  const out = new Set<ElementId>();
-  const hostId = idAt(el, "hostId");
-  if (hostId) out.add(hostId);
-  const host: unknown = "host" in el ? Reflect.get(el, "host") : undefined;
-  for (const key of ["segmentId", "elementId"]) {
-    const id = idAt(host, key);
-    if (id) out.add(id);
-  }
-  for (const key of ["levelId", "typeId", "systemId"]) {
-    const id = idAt(el, key);
-    if (id) out.add(id);
-  }
-  const placement: unknown = "placement" in el ? Reflect.get(el, "placement") : undefined;
-  for (const key of ["levelId", "topLevelId"]) {
-    const id = idAt(placement, key);
-    if (id) out.add(id);
-  }
-  const anchor: unknown = "anchor" in el ? Reflect.get(el, "anchor") : undefined;
-  const anchored = idAt(anchor, "levelId");
-  if (anchored) out.add(anchored);
-  // A partition names its level by id (or, on older records, by name: a name never matches a removed id).
-  if (el.partition?.level) out.add(asElementId(el.partition.level));
-  out.delete(el.id);
-  return [...out];
+/** What people call an element in a conflict: its mark, name or label, else its kind and id. */
+export function mergeElementName(el: BimElement | null, id: ElementId): string {
+  const named = textField(el, "mark") ?? textField(el, "name") ?? textField(el, "label");
+  if (named) return named;
+  return el ? `${el.kind.replace(/_/g, " ")} ${id}` : id;
 }
 
 function listed(ids: readonly ElementId[]): string {
@@ -107,7 +80,7 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
   const use = (on: ElementId, by: ElementId) => {
     const list = usersOf.get(on);
     if (!list) usersOf.set(on, [by]);
-    else if (!list.includes(by)) list.push(by);
+    else list.push(by); // One visit per kept record and each reference is unique.
   };
   const strandedWrites = new Map<ElementId, ElementId[]>();
   // Records ours keeps after the merge: its own changes the merge doesn't overwrite, and live writes.
