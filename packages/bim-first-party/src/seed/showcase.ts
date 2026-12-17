@@ -141,6 +141,7 @@ import { showcaseProjectTemplatePlate } from "./showcase-project-templates";
 import { showcaseIntakeBriefs } from "./showcase-project-intake";
 import { actionReviewShowcaseCommands } from "./action-review-showcase";
 import { branchCloseShowcaseCommands } from "./branch-close-showcase";
+import { branchMergeIntoShowcaseCommands } from "./branch-merge-into-showcase";
 import {
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_COFFEE_TABLE,
@@ -172,18 +173,25 @@ import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseAcoustics } from "./showcase-acoustics";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
+import { showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
-import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
+import { AIRFLOW_GRILLE_MARKS, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
 import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffSheet } from "./showcase-short-takeoff";
+import { showcaseCrossBusLineup } from "./showcase-cross-bus";
+import { showcaseDualRatedUnit } from "./showcase-dual-rated";
+import { TYPICAL_FLOOR_MARKS, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, showcaseTypicalFloorSheet, showcaseTypicalFloorUnit } from "./showcase-typical-floors";
 import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet } from "./showcase-precast";
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet } from "./showcase-duct-riser-takeoffs";
+import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
 import { DWV_RULES_SYSTEM, showcaseDwvFittingRuleRuns, showcaseDwvFittingRuleSheet } from "./showcase-dwv-fitting-rules";
 import { AAV_SYSTEMS, showcaseAavTrapArmRuns, showcaseAavTrapArmSheet } from "./showcase-aav-trap-arm";
 import { DOUBLE_FITTINGS_SYSTEM, showcaseDoubleFittingRuns, showcaseDoubleFittingSheet } from "./showcase-double-fittings";
 import { CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, showcaseClosetBendRuns, showcaseClosetBendSheet, showcaseClosetBendVents } from "./showcase-closet-bend";
 import { MOVED_STACK_SYSTEM, showcaseMovedStackBranches, showcaseMovedStackMove, showcaseMovedStackRuns, showcaseMovedStackSheet } from "./showcase-moved-stack";
 import { VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_DEAD_LEG_SYSTEM, showcaseVentDeadLegRuns, showcaseVentDeadLegSheet, showcaseVentDeadLegTrim } from "./showcase-vent-dead-leg";
+import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
+import { VENT_HEADER_SLOPE_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, showcaseVentHeaderRegrade, showcaseVentHeaderRuns, showcaseVentHeaderSheet } from "./showcase-vent-header-slope";
 import { RISER_DATUM_SYSTEM, showcaseRiserDatumRuns, showcaseRiserDatumSheet } from "./showcase-riser-datum";
 
 /**
@@ -219,7 +227,7 @@ const dbArea = conduitInternalAreas(pvc4).find((row) => row.type === "pvc40");
 
 // These detail sheets illustrate isolated runs without equipment. Keep them out of
 // the building air schematics while preserving normal disconnected-unit checks.
-const STANDALONE_AIR_SYSTEMS = [RISER_TAKEOFF_SYSTEM, RISER_DATUM_SYSTEM, AIRFLOW_SYSTEM];
+const STANDALONE_AIR_SYSTEMS = [RISER_TAKEOFF_SYSTEM, RISER_DATUM_SYSTEM, AIRFLOW_SYSTEM, TYPICAL_FLOOR_SYSTEM, RISER_CAP_SYSTEM];
 
 const EXT_T = Math.round(10 * IN);
 const CORE_T = Math.round(8 * IN);
@@ -3549,7 +3557,8 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
     { type: "create_view", viewId: "view-sched-footings", name: "Pad Footing Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: FOOTING_SCHEDULE } },
-    { type: "create_view", viewId: "view-sched-columns", name: "Structural Column Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: COLUMN_SCHEDULE } },
+    // Catalogue columns only (steel and S-501's precast): S-601's bearing-bay columns (#1226) are drawn as plain concrete envelopes with no section.
+    { type: "create_view", viewId: "view-sched-columns", name: "Structural Column Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...COLUMN_SCHEDULE, filters: [...(COLUMN_SCHEDULE.filters ?? []), { path: "section", op: "present" }] } } },
     // Piece schedule by section (itemize off, grouped): QTY counts each section's pieces and TOTAL LENGTH,
     // a total column, shows the sum of their lengths on the grouped row; HEIGHT has no total, so it reads <varies>
     // where the pieces differ.
@@ -3716,6 +3725,8 @@ function buildShowcase(modelId: string): ModelState {
         scheduleV2: {
           ...AIR_DEVICE_SCHEDULE,
           name: "AIR DEVICE SCHEDULE (BY TYPE)",
+          // The building's devices only: M-401's grilles and M-205's diffusers are demos shown only on their own sheets.
+          filters: [...AIRFLOW_GRILLE_MARKS, ...TYPICAL_FLOOR_MARKS].map((value) => ({ path: "mark", op: "not_equals" as const, value })),
           itemize: false,
           groups: [],
           columns: [
@@ -4447,9 +4458,18 @@ function buildShowcase(modelId: string): ModelState {
     },
     { type: "set_element_values", elementIds: ["lp-1"], values: { "electrical.demand_profile": "showcase.lp1-receptacles", "electrical.demand_profile_reason": "Showcase example: studio bench receptacles run together" } },
     { type: "create_view", viewId: "view-sched-hp1-demand-project", name: "Panel HP-1 Demand: Project Profile", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "showcase.hp1-lighting-controls" } } },
+    {
+      type: "save_catalog_entry",
+      entry: {
+        type: "demand_profile", name: "showcase.hp1-inventory", description: "Review HP-1 allowances before equipment selection.", edition: "2023",
+        profile: { id: "showcase.hp1-inventory", label: "HP-1 allowance review", version: "1", base: "showcase.hp1-lighting-controls", overrides: [], inventoryOnly: true },
+      },
+    },
+    { type: "create_view", viewId: "view-sched-hp1-inventory", name: "Panel HP-1 Inventory Only", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "showcase.hp1-inventory" } } },
     { type: "create_sheet", sheetId: "sheet-e204", number: "E-204", name: "DEMAND PROFILES: PANEL HP-1 COMPARED", discipline: "electrical", group: "Electrical", sortOrder: 507 },
     { type: "place_viewport", viewportId: "vp-sched-hp1-demand-standard", sheetId: "sheet-e204", viewId: "view-sched-hp1-demand-standard", center: { x: 225, y: 250 } },
     { type: "place_viewport", viewportId: "vp-sched-hp1-demand-hospital", sheetId: "sheet-e204", viewId: "view-sched-hp1-demand-hospital", center: { x: 615, y: 250 } },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-inventory", sheetId: "sheet-e204", viewId: "view-sched-hp1-inventory", center: { x: 615, y: 455 } },
     { type: "place_viewport", viewportId: "vp-sched-hp1-demand-project", sheetId: "sheet-e204", viewId: "view-sched-hp1-demand-project", center: { x: 225, y: 455 } },
     {
       type: "create_text_note",
@@ -4459,8 +4479,8 @@ function buildShowcase(modelId: string): ModelState {
       width: 700,
       paragraphs: [
         { runs: [{ text: "DEMAND PROFILES", bold: true }] },
-        { runs: [{ text: "A demand profile is the set of rules that turns everything connected below a panel into its calculated load. All three schedules read panel HP-1; only the rules differ. Each schedule names the rules it used." }] },
-        { runs: [{ text: "Left: the NEC 2023 standard method. Right: the same method with the hospital lighting demand steps, so only the lighting line and the total change. Below: a profile saved in this project (the standard method with the lighting line changed, and the reason kept with it). A schedule's Demand figures setting lists every registered rule set and every profile saved in the project." }] },
+        { runs: [{ text: "A demand profile is the set of rules that turns everything connected below a panel into its calculated load. All four schedules read panel HP-1; only the rules differ. Each schedule names the rules it used." }] },
+        { runs: [{ text: "Left: the NEC 2023 standard method. Right: the same method with the hospital lighting demand steps, so only the lighting line and the total change. Below left, a project profile changes the lighting line and records why. Below right, the same estimates appear as inventory only, with sizing withheld. A schedule's Demand figures setting lists every registered rule set and every profile saved in the project." }] },
         { runs: [{ text: "SHOWCASE EXERCISE: A PROJECT PROFILE", bold: true }] },
         { runs: [{ text: "Run the demand-profile example, or read HP-1 with ctx.read(\"electrical.loads\", { panel: \"HP-1\", nec_edition: \"2023\", profile }). Give a profile derived from nec-2023 with one line changed and a reason; the reason prints as that line's citation. Nothing is saved by the read. To keep one, save it as a demand_profile catalog record: its name is what a schedule stores." }] },
         { runs: [{ text: "A panel can also name its own profile with a reason (select the panel; in its Electrical properties, the Demand profile control takes the profile and its reason). Panel LP-1 does: its schedule on E-101 prints the profile and the reason. Without a reason the profile is not used, and the schedule says so. Demand facts typed on a panel feed a profile that reads them. They are written like floor_area=120; laundry_circuits=1 (made-up example values; no Showcase panel sets any)." }] },
@@ -4753,14 +4773,14 @@ function buildShowcase(modelId: string): ModelState {
       viewId: "view-plumb-riser-dwv",
       name: "Sanitary, Vent & Storm Riser Diagram",
       viewType: "detail",
-      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["sanitary", "vent", "storm"], compact: true, maxWidthMm: 460, hidden: [DWV_RULES_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM] } } },
+      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["sanitary", "vent", "storm"], compact: true, maxWidthMm: 460, hidden: [DWV_RULES_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM] } } },
     },
     {
       type: "create_view",
       viewId: "view-plumb-iso",
       name: "Sanitary, Vent & Storm Isometric Diagram",
       viewType: "detail",
-      props: { discipline: "plumbing", diagram: { kind: "plumbing_isometric", hints: { systemKinds: ["sanitary", "vent", "storm"], hidden: [DWV_RULES_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM] } } },
+      props: { discipline: "plumbing", diagram: { kind: "plumbing_isometric", hints: { systemKinds: ["sanitary", "vent", "storm"], hidden: [DWV_RULES_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM] } } },
     },
     { type: "create_sheet", sheetId: "sheet-p102", number: "P-102", name: "SANITARY, VENT & STORM PLANS, RISER & ISO", discipline: "plumbing", group: "Plumbing", sortOrder: 602 },
     { type: "place_viewport", viewportId: "vp-dwv-l1", sheetId: "sheet-p102", viewId: "view-plumb-dwv-l1", center: { x: 145, y: 100 } },
@@ -7261,9 +7281,7 @@ function buildShowcase(modelId: string): ModelState {
           hints: {
             showInternalSections: true,
             showControls: true,
-            // The combined schematic also draws standalone equipment. Exclude the
-            // M-401 demo terminals alongside their run, leaving building equipment visible.
-            hidden: [...STANDALONE_AIR_SYSTEMS, ...AIRFLOW_GRILLES],
+            hidden: STANDALONE_AIR_SYSTEMS,
           },
         },
       },
@@ -7280,8 +7298,7 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
     { type: "create_sheet", sheetId: "sheet-m202", number: "M-202", name: "HVAC SYSTEM & CHILLED WATER SCHEMATICS", discipline: "mechanical", group: "Mechanical", sortOrder: 403 },
-    // The schematic's frame sits below its anchor and grew with the air terminals' design airflow: anchored at y 255 it stays inside the border.
-    { type: "place_viewport", viewportId: "vp-diag-hvac-system", sheetId: "sheet-m202", viewId: "view-diag-hvac-system", center: { x: 265, y: 255 } },
+    { type: "place_viewport", viewportId: "vp-diag-hvac-system", sheetId: "sheet-m202", viewId: "view-diag-hvac-system", center: { x: 265, y: 315 } },
     { type: "place_viewport", viewportId: "vp-diag-chw-hydronic", sheetId: "sheet-m202", viewId: "view-diag-chw-hydronic", center: { x: 645, y: 315 } },
     // The campus 3D views were created before Building B existed: their crop boxes were fitted to
     // Building A only and they showed no phase, so Building B (Phase 2 new construction) never drew.
@@ -7308,6 +7325,7 @@ function buildShowcase(modelId: string): ModelState {
     ...showcaseDeliverableMatrix(m),
     ...actionReviewShowcaseCommands(),
     ...branchCloseShowcaseCommands(),
+    ...branchMergeIntoShowcaseCommands(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
     { type: "set_strict_provenance", enabled: true },
@@ -7440,12 +7458,16 @@ function buildShowcase(modelId: string): ModelState {
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   m = runCmds(m, showcaseOpeningSills());
+  m = runCmds(m, showcasePrecastBearing());
   m = runCmds(m, showcaseBuildingCodeGarage());
   m = runCmds(m, showcaseBuildingCodeSheet(m));
   m = runCmds(m, showcaseAirTerminalAirflowRuns());
   m = runCmds(m, showcaseAirTerminalAirflowSheet(Object.keys(m.elements).filter((id) => /^m401-/.test(id))));
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
+  m = runCmds(m, showcaseCrossBusLineup());
+  // E-205: a 208/230 V air handler on a 120/208 V single-phase unit panel (dual-rated voltage).
+  m = runCmds(m, showcaseDualRatedUnit());
   // S-501: a precast parking bay from the Structural pack's precast catalogue (#1209).
   m = runCmds(m, showcasePrecastBay());
   m = runCmds(m, showcasePrecastSheet(m));
@@ -7454,10 +7476,17 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBeamConcreteSheet(m));
   m = runCmds(m, showcaseDuctRiserTakeoffRuns());
   m = runCmds(m, showcaseDuctRiserTakeoffSheet(m));
+  m = runCmds(m, showcaseTypicalFloorUnit(m));
+  m = runCmds(m, showcaseTypicalFloorCopy(m));
+  m = runCmds(m, showcaseTypicalFloorSheet(m));
+  // M-206 (#1345): open duct riser feet capped in place, at the tap's end clearance and at a chosen height.
+  m = runCmds(m, showcaseDuctRiserCapRuns());
+  m = runCmds(m, showcaseDuctRiserCap(m));
+  m = runCmds(m, showcaseDuctRiserCapSheet(m));
   m = runCmds(m, showcaseDwvFittingRuleRuns());
   m = runCmds(m, showcaseDwvFittingRuleSheet(m));
   m = runCmds(m, showcaseAavTrapArmRuns());
-  m = runCmds(m, showcaseAavTrapArmSheet(m, ["sys-vent", VENT_DEAD_LEG_SYSTEM, CLOSET_BEND_VENT_SYSTEM]));
+  m = runCmds(m, showcaseAavTrapArmSheet(m, ["sys-vent", VENT_DEAD_LEG_SYSTEM, CLOSET_BEND_VENT_SYSTEM, VENT_HEADER_SLOPE_SYSTEM]));
   m = runCmds(m, showcaseDoubleFittingRuns());
   m = runCmds(m, showcaseDoubleFittingSheet(m));
   m = runCmds(m, showcaseClosetBendRuns());
@@ -7470,6 +7499,11 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseVentDeadLegRuns(m));
   m = runCmds(m, showcaseVentDeadLegTrim(m));
   m = runCmds(m, showcaseVentDeadLegSheet(m));
+  m = runCmds(m, showcaseDoorClearance(m));
+  m = runCmds(m, showcaseDoorClearanceSheet(m));
+  m = runCmds(m, showcaseVentHeaderRuns(m));
+  m = runCmds(m, showcaseVentHeaderRegrade(m));
+  m = runCmds(m, showcaseVentHeaderSheet(m));
   // M-204 (#1251): a supply riser cut only at building stories, with a branch tapped 6" above the L1 Ceiling datum.
   m = runCmds(m, showcaseRiserDatumRuns(m));
   m = runCmds(m, showcaseRiserDatumSheet(m));
@@ -7728,8 +7762,11 @@ function buildShowcase(modelId: string): ModelState {
           columns: [
             { id: "system", kind: "field", path: "system", heading: "SYSTEM", widthMm: 46 },
             { id: "size", kind: "field", path: "size", heading: "SIZE", widthMm: 22 },
+            // Building stories only: the L1 Ceiling and Roof datums are not floors (#1290).
             { id: "level_range", kind: "field", path: "stack.level_range", heading: "LEVELS", widthMm: 42 },
-            { id: "dfu", kind: "field", path: "stack.dfu", heading: "DFU", widthMm: 20 },
+            { id: "floors", kind: "field", path: "stack.floors", heading: "FLOORS", widthMm: 22 },
+            // Each stack's DFU once in its row and in the total, never once per piece (#1291).
+            { id: "dfu", kind: "field", path: "stack.dfu", heading: "DFU", widthMm: 20, total: true },
             { id: "wsfu", kind: "field", path: "stack.wsfu", heading: "WSFU", widthMm: 20 },
           ],
           filters: [{ path: "stack.level_range", op: "present" }],
@@ -7738,7 +7775,7 @@ function buildShowcase(modelId: string): ModelState {
             { path: "system", header: false, footer: false, totals: false },
             { path: "stack.level_range", header: false, footer: false, totals: false },
           ],
-          grandTotals: false,
+          grandTotals: true,
           itemize: false,
           presentation: { kind: "list" },
           display: { textSizeMm: 2.3, emptyText: "—" },
