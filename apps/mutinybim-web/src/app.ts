@@ -1881,10 +1881,10 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           const head = await models.headFor(baseModelId, pending.modelId);
           if (!head) return notFound();
           // #1401: compare with the exact model or branch the plan changes; later work that touches none of its ids leaves it approvable.
-          standing = await approvalStanding(review, pending.modelId, head, async (revision) => {
-            const served = await (await models.host(baseModelId)).open(pending.modelId);
-            return served ? served.store.changesSince(revision) : [];
-          });
+          const changesSinceOn = models.changesSinceOn?.bind(models);
+          standing = changesSinceOn
+            ? await approvalStanding(review, pending.modelId, head, async (revision) => (await changesSinceOn(baseModelId, pending.modelId, revision)) ?? [])
+            : head.revision === review.baseRevision ? { state: "current" } : { state: "stale" };
         }
         const stale = !standingAllowsApproval(standing);
         if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale, standing), headers);
