@@ -73,6 +73,7 @@ describe("toSliceBranchInfo proposal", () => {
 describe("branches.list(ctx) proposal status through the core MCP tools", () => {
   let models: LocalModelServer;
   let client: Client;
+  let proposalsOffline = false;
   const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
   const model_id = "proposal-status-demo";
 
@@ -81,7 +82,15 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
     await models.seed(starterModel(model_id));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "ask" });
-    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const server = createBimToolServer({
+      host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE,
+      branches: async (extra, project) => {
+        const actions = await host.branches!(extra, project);
+        return proposalsOffline
+          ? { ...actions, async proposals() { throw new Error("proposal service offline"); } }
+          : actions;
+      },
+    });
     client = new Client({ name: "branch-proposal-status", version: "1.0.0" }, { capabilities: { elicitation: {} } });
     client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "accept", content: { approve: true } }));
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -100,6 +109,7 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
   };
   const list = async (extra: Body = {}) => {
     const run = await call("bim_run_script", { model_id, ...extra, script: { source: script('ctx.report("list", branches.list(ctx)); ctx.report("current", branches.current(ctx));') } });
+    expect(run).toMatchObject({ status: "reported" });
     const byLabel = Object.fromEntries((run.report as { label: string; value: unknown }[]).map((r) => [r.label, r.value]));
     return { list: byLabel.list as Listed[], current: byLabel.current as Listed | null };
   };
@@ -139,8 +149,29 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     expect(onEast.current).toMatchObject({ id: eastId, state: "open" });
     expect(onEast.current).not.toHaveProperty("proposal");
     expect(onEast.list).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: westId, state: "open", proposal: { id: proposalId, state: "open" } }),
+      expect.objectContaining({
+        id: westId,
+        state: "open",
+        proposal: expect.objectContaining({
+          id: proposalId,
+          state: "open",
+          summary: "West hall",
+          checks: expect.objectContaining({ version: 1, blocking: false }),
+        }),
+      }),
     ]));
+
+    // A failed optional read cannot hide authorized branches or reuse a stale proposal.
+    proposalsOffline = true;
+    try {
+      const unavailable = await list({ branch: westId });
+      expect(unavailable.current).toMatchObject({ id: westId, state: "open" });
+      expect(unavailable.current).not.toHaveProperty("proposal");
+      expect(unavailable.list.map((b) => b.id).sort()).toEqual([westId, eastId].sort());
+      expect(unavailable.list.some((b) => "proposal" in b)).toBe(false);
+    } finally {
+      proposalsOffline = false;
+    }
 
     // Proposing again refreshes the same proposal rather than starting a second one.
     const again = await apply(script('branches.proposeMerge(ctx);'), { branch: westId });

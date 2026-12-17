@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { branchAcceptsEdits, branchModelId, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
-import type { ScriptBranchRebaseResolution, SliceBranchInfo } from "@permitzip/bim-script";
+import { branchAcceptsEdits, branchModelId, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
+import { mergeProposalChecks, type MergeProposalChecks, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
@@ -61,6 +61,8 @@ export type AgentBranchResult =
       readonly status: "proposed";
       readonly proposalId: string;
       readonly message: string;
+      /** The automated checks run over what the branch changed, attached to the proposal (absent: the host couldn't tell what changed). Never blocking. */
+      readonly checks?: MergeProposalChecks;
     }
   | {
       /** #1339: a branch-to-branch merge: `preview` (nothing saved), `merged`, `conflict` or `up_to_date`. */
@@ -72,25 +74,6 @@ export type AgentBranchResult =
       readonly status: "refused";
       readonly message: string;
     };
-
-/** A branch's merge proposal still waiting for approval, as the host's proposal store keeps it. */
-export interface BranchProposalInfo {
-  readonly branchId: string;
-  readonly id: string;
-  /** `open` (nothing landed yet) or `partly_merged`. */
-  readonly state: string;
-}
-
-/** What a host knows of the waiting merge proposals on a model. */
-export interface BranchProposalsRead {
-  readonly waiting: readonly BranchProposalInfo[];
-  /**
-   * True when `waiting` is every waiting proposal (the host reads the proposal store people review), so a branch
-   * missing from it has none (`proposal: null`). False when the host only knows some (a standalone server knows
-   * the ones it made): another branch's `proposal` stays absent rather than claiming none.
-   */
-  readonly complete: boolean;
-}
 
 /** The branch actions open to one caller, behind approval. */
 export interface CallerBranchActions {
@@ -133,11 +116,76 @@ export interface CallerBranchActions {
     readonly summary?: string;
   }): Promise<AgentBranchResult>;
   /**
-   * The merge proposals of the session's model still waiting for approval (one per branch, the newest), so
-   * `branches.list(ctx)` can say "awaiting approval" instead of a bare `open`. Optional: a host without it
-   * leaves `proposal` absent on each branch (the script can't tell).
+   * Open merge proposals on the session's model, newest first, each with the automated checks run when it was
+   * proposed (a script reads them on the branch's `proposal` in `branches.list`). Optional: a host that keeps
+   * no proposals leaves it out.
    */
-  proposals?(input: { readonly session: AgentSession; readonly branches: readonly BranchRef[] }): Promise<BranchProposalsRead>;
+  proposals?(input: { readonly session: AgentSession; readonly branches?: readonly BranchRef[] }): Promise<readonly MergeProposalRecord[] | BranchProposalsRead>;
+}
+
+/** A merge proposal a host keeps: the branch's proposal as scripts read it, and which branch it is. */
+export type MergeProposalRecord = Omit<SliceBranchProposal, "state"> & {
+  readonly state?: string;
+  readonly branchId: string;
+  readonly branchName: string;
+  readonly proposedBy: string;
+  readonly proposedAt: string;
+  readonly branchHead: number;
+  readonly checks: MergeProposalChecks;
+};
+
+/** A host can supply waiting status without making detailed findings available. */
+export type BranchProposalInfo = SliceBranchProposal & { readonly branchId: string };
+export interface BranchProposalsRead {
+  readonly waiting: readonly BranchProposalInfo[];
+  /** True only for a complete review store. Standalone servers only see the proposals they made. */
+  readonly complete: boolean;
+}
+
+type Proposals = readonly MergeProposalRecord[] | BranchProposalsRead;
+
+/** Merge proposals a host keeps, by base model (the standalone servers keep them in memory). */
+export interface MergeProposalStore {
+  /** Records a proposal; a branch proposed again replaces its earlier record and keeps its id. */
+  record(baseModelId: string, proposal: Omit<MergeProposalRecord, "id"> & { readonly id?: string }): MergeProposalRecord;
+  /** Open proposals on a model, newest first. */
+  list(baseModelId: string): readonly MergeProposalRecord[];
+}
+
+/** Most proposals the in-memory store keeps per model (the oldest drop off first). */
+export const MAX_STORED_PROPOSALS = 50;
+
+export function createMergeProposalStore(): MergeProposalStore {
+  const byModel = new Map<string, MergeProposalRecord[]>();
+  return {
+    record(baseModelId, proposal) {
+      const rows = byModel.get(baseModelId) ?? [];
+      const earlier = rows.find((p) => p.branchId === proposal.branchId);
+      const saved: MergeProposalRecord = { ...proposal, id: earlier?.id ?? proposal.id ?? randomUUID() };
+      const next = [saved, ...rows.filter((p) => p.branchId !== proposal.branchId)].slice(0, MAX_STORED_PROPOSALS);
+      byModel.set(baseModelId, next);
+      return saved;
+    },
+    list(baseModelId) {
+      return [...(byModel.get(baseModelId) ?? [])];
+    },
+  };
+}
+
+/**
+ * What the branch changed: the merge preview's parts when the server previews merges, else the ids changed
+ * since the branch base. Null when neither can be read.
+ */
+async function branchChangedIds(session: AgentSession, branch: BranchRef, preview: { readonly parts: readonly { readonly elementIds: readonly string[] }[] } | null): Promise<readonly string[] | null> {
+  if (preview) return [...new Set(preview.parts.flatMap((p) => p.elementIds))].filter((id) => id !== MODEL_SETTINGS_MERGE_ID);
+  try {
+    const head = session.revision();
+    if (head <= branch.baseRevision) return [];
+    const ans = await session.request({ type: "changed_between", from: branch.baseRevision, to: head });
+    return ans.type === "changed_between_result" ? ans.ids : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The branch actions for a caller on a project (resolved after the caller's own checks). */
@@ -294,30 +342,47 @@ export async function listSessionBranches(session: AgentSession): Promise<readon
   return reply.type === "branches" ? reply.branches : [];
 }
 
-/**
- * Converts a kernel `BranchRef` to the script slice's branch metadata shape. `proposals` (what the host knows of
- * waiting proposals) adds `proposal`: the branch's waiting proposal; `null` when the host knows every proposal and
- * this branch has none, or the branch has merged or closed; absent when the host can't tell.
- */
-export function toSliceBranchInfo(ref: BranchRef, proposals?: BranchProposalsRead): SliceBranchInfo {
-  const found = proposals && branchAcceptsEdits(ref.state) ? proposals.waiting.find((p) => p.branchId === ref.branchId) : undefined;
-  const known = !branchAcceptsEdits(ref.state) || found !== undefined || proposals?.complete;
+/** Converts a kernel `BranchRef` to the script slice's branch metadata shape. */
+export function toSliceBranchInfo(ref: BranchRef, proposals: Proposals = []): SliceBranchInfo {
+  // Only an open branch has an open proposal: one merged or closed since has nothing left to review.
+  const waiting = "waiting" in proposals ? proposals.waiting : proposals;
+  const record = branchAcceptsEdits(ref.state) ? waiting.find((p) => p.branchId === ref.branchId) : undefined;
+  const proposal: SliceBranchProposal | undefined = record
+    ? {
+        id: record.id,
+        state: record.state ?? "open",
+        ...(record.summary ? { summary: record.summary } : {}),
+        ...(record.proposedBy !== undefined ? { proposedBy: record.proposedBy } : {}),
+        ...(record.proposedAt !== undefined ? { proposedAt: record.proposedAt } : {}),
+        ...(record.branchHead !== undefined ? { branchHead: record.branchHead } : {}),
+        ...(record.mainHead !== undefined ? { mainHead: record.mainHead } : {}),
+        ...(record.checks ? { checks: record.checks } : {}),
+      }
+    : undefined;
+  const known = !branchAcceptsEdits(ref.state) || proposal || ("complete" in proposals && proposals.complete);
   return {
     id: ref.branchId,
     name: ref.name,
     state: ref.state,
     baseRevision: ref.baseRevision,
     parentId: ref.parentBranchId ?? null,
-    ...(known ? { proposal: found ? { id: found.id, state: found.state } : null } : {}),
+    ...(known ? { proposal: proposal ?? null } : {}),
   };
 }
 
-/** Only the current list may disclose proposal metadata. A cached welcome does not grant that access. */
-export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals?: BranchProposalsRead) {
-  const byBranch = new Map(proposals?.waiting.map((p) => [p.branchId, p]));
+/** Only branches returned by the latest authorized list may carry derived findings.
+ * A cached welcome still identifies the current copy when the list is unavailable.
+ */
+export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals: Proposals = []) {
+  const complete = "complete" in proposals && proposals.complete;
+  const byBranch = new Map<string, BranchProposalInfo>();
+  // The newest record comes first. Index once, including on large hosted branch lists.
+  for (const record of "waiting" in proposals ? proposals.waiting : proposals) {
+    if (!byBranch.has(record.branchId)) byBranch.set(record.branchId, { ...record, state: record.state ?? "open" });
+  }
   const branches = visible.map((b) => {
     const found = byBranch.get(b.branchId);
-    return toSliceBranchInfo(b, proposals && { waiting: found ? [found] : [], complete: proposals.complete });
+    return toSliceBranchInfo(b, { waiting: found ? [found] : [], complete });
   });
   const index = current ? visible.findIndex((b) => b.modelId === current.modelId) : -1;
   return { branches, branch: current ? branches[index] ?? toSliceBranchInfo(current) : null };
@@ -538,14 +603,11 @@ export async function closeBranchSession(input: {
  * over `AgentSession` (`branch_create`, `branch_list`, `branch_rebase`, `merge_preview`)
  * and optionally tracks the caller's active branch in an in-memory store.
  */
-export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
-  // Proposals made through this server, by branch model id: a standalone server has no proposal store of its
-  // own, so it remembers what it proposed (one id per branch; proposing again refreshes it) until the branch ends.
-  const proposed = new Map<string, { readonly id: string; readonly state: string }>();
+export function sessionBranchActions(store?: ActiveBranchStore, proposals: MergeProposalStore = createMergeProposalStore()): BranchActions {
   return async (extra, projectId) => {
     const key = callerBranchKey(extra);
-    // The same model/branch identifier can exist in unrelated projects on one host.
-    const scope = (ref: BranchRef) => JSON.stringify([projectId, ref.modelId]);
+    // Model and branch ids can repeat across projects on the same host.
+    const proposalScope = (session: AgentSession) => JSON.stringify([projectId, baseModelIdOf(session)]);
     return {
       async start({ session, name, fromVersion, from }) {
         if (!session.branchesAvailable()) {
@@ -631,7 +693,6 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
       async close({ session, target, reason }) {
         const result = await closeBranchSession({ session, target, ...(reason !== undefined ? { reason } : {}) });
         if (result.status !== "closed") return result;
-        proposed.delete(scope(result.branch));
         const baseId = baseModelIdOf(session);
         if (store && store.get(key, baseId) === result.branch.branchId) {
           // The closed branch refuses edits; this thread's next script runs on Main.
@@ -641,7 +702,7 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
         return { ...result, thread: store ? "not_switched" : "no_thread" };
       },
 
-      async proposeMerge({ session, summary }) {
+      async proposeMerge({ session, summary, userId }) {
         if (!session.branchesAvailable()) {
           return { status: "refused", message: NO_BRANCHES_MESSAGE };
         }
@@ -658,33 +719,49 @@ export function sessionBranchActions(store?: ActiveBranchStore): BranchActions {
             message: `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be proposed for merge.`,
           };
         }
+        const revision = session.revision();
+        let preview: Extract<Awaited<ReturnType<AgentSession["mergeRequest"]>>, { type: "merge_preview_result" }>["preview"] | null = null;
         if (session.mergeAvailable()) {
-          const preview = await session.mergeRequest({ type: "merge_preview" });
-          if (preview.type === "merge_refused") {
-            return { status: "refused", message: preview.message };
+          const answer = await session.mergeRequest({ type: "merge_preview" });
+          if (answer.type === "merge_refused") {
+            return { status: "refused", message: answer.message };
           }
+          if (answer.type === "merge_preview_result") preview = answer.preview;
         }
-        const proposalId = proposed.get(scope(current))?.id ?? randomUUID();
-        proposed.set(scope(current), { id: proposalId, state: "open" });
+        // Like CI on a pull request: the cheap checks over what the branch changed, on its head. They never block.
+        const changed = await branchChangedIds(session, current, preview);
+        const head = session.model();
+        const live = session.branch();
+        // The changed ids and findings have to describe the same branch revision.
+        // Neither the preview request nor the history fallback holds a lock.
+        if (!live || live.modelId !== current.modelId || !branchAcceptsEdits(live.state) ||
+            head.modelId !== current.modelId || head.revision !== revision ||
+            (preview && (preview.branchId !== current.branchId || preview.branchHead !== revision))) {
+          return { status: "refused", message: "The branch changed while preparing the proposal. Preview it again." };
+        }
+        const checks = mergeProposalChecks(head, changed);
         const note = summary ? ` (${summary})` : "";
+        const saved = proposals.record(proposalScope(session), {
+          branchId: current.branchId,
+          branchName: current.name,
+          ...(summary ? { summary } : {}),
+          proposedBy: userId,
+          proposedAt: new Date().toISOString(),
+          branchHead: revision,
+          ...(preview ? { mainHead: preview.mainHead } : {}),
+          checks,
+        });
         return {
           status: "proposed",
-          proposalId,
-          message: `Merge proposed for branch "${current.name}" (${current.branchId}) into Main${note}. A person must approve and apply the merge; until then the branch stays open and its changes are not on Main.`,
+          proposalId: saved.id,
+          message: `Merge proposed for branch "${current.name}" (${current.branchId}) into Main${note}. A person must approve and apply the merge.` +
+            ` Automated checks: ${checks.words} They inform the review and don't block the merge.`,
+          checks,
         };
       },
 
-      async proposals({ branches }) {
-        const waiting: BranchProposalInfo[] = [];
-        for (const ref of branches) {
-          const made = proposed.get(scope(ref));
-          if (!made) continue;
-          // A branch that merged or closed elsewhere has no waiting proposal any more.
-          if (branchAcceptsEdits(ref.state)) waiting.push({ branchId: ref.branchId, id: made.id, state: made.state });
-          else proposed.delete(scope(ref));
-        }
-        // Only the proposals made through this server: one made in the editor's review isn't seen here.
-        return { waiting, complete: false };
+      async proposals({ session }) {
+        return proposals.list(proposalScope(session));
       },
     };
   };
