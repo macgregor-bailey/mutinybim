@@ -61,7 +61,24 @@ export interface ApprovalProposal {
   readonly touchedIds?: readonly string[];
   /** Set when the model moved past the previewed revision and the same output re-checked cleanly on this later head. */
   readonly rebasedOnto?: number;
+  /**
+   * Set when the model's branch approval rule lets this result land without
+   * a per-step approval (#1402): an ordinary result on a branch, never Main,
+   * and Main's owner hasn't turned per-step approval on. A gate lands it
+   * without asking (`by: "branch_rule"`) after its own access checks; a gate
+   * may still ask.
+   */
+  readonly branchRule?: BranchRuleGrant;
 }
+
+/** What lets a branch result land without asking: the branch, and the rule read from Main at apply time. */
+export interface BranchRuleGrant {
+  readonly branchId: string;
+  readonly approvals: "none";
+}
+
+/** Said on a result that landed under the branch rule. */
+export const BRANCH_RULE_NOTE = "Landed without a per-step approval: on this model, agent edits on branches don't wait for a person at each step (Main's owner can turn that on with branches.setApprovals). Main still asks.";
 
 /** Touched ids an approval carries at most; past this a host treats any later change as stale. */
 export const MAX_TOUCHED_IDS = 5000;
@@ -114,6 +131,7 @@ export function elicitationApproval(): ApprovalGate {
   return {
     mode: "elicitation",
     async decide(_extra, proposal, io) {
+      if (proposal.branchRule) return { approved: true, by: "branch_rule" };
       const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
       const lines = [proposal.summary, ...(proposal.reasons ?? []), ...rebased, ...(proposal.exportDetails ?? [])].join("\n");
       let answer: Awaited<ReturnType<ApprovalIo["confirm"]>>;

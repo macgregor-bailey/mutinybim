@@ -1,8 +1,8 @@
 import type { ScriptContext } from "./context";
 import type { ScriptBranchRebaseResolution } from "./output";
-import { undoneRevisions } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
 import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
-import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
+import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } from "./working";
 
 /**
  * Script-first hosted branching kit: inspect the active hosted branch, list
@@ -44,6 +44,16 @@ export interface BranchDiscardSpec {
   readonly ids: readonly string[];
   /** Why, in words (shown on the approval and in history). */
   readonly reason?: string;
+}
+
+export interface BranchApprovalsSpec {
+  /**
+   * `"none"` (the default on a new model): an agent's ordinary edits, merges
+   * between branches and rebases on any branch land without a per-step
+   * approval, for anyone who may edit that branch. `"each_step"`: a person
+   * approves every result on a branch, as on Main.
+   */
+  readonly approvals: BranchApprovals;
 }
 
 export interface BranchUndoSpec {
@@ -329,6 +339,38 @@ export const branches = {
       ...(summary !== undefined ? { summary } : {}),
       ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
     });
+  },
+
+  /**
+   * The branch approval rule in force (#1402), read on Main: `"none"` lets
+   * agent edits on branches land without a per-step approval, `"each_step"`
+   * asks a person for each. Main always asks. On a branch this reads the
+   * value Main had when the branch started; previews say the rule in force.
+   */
+  approvals(ctx: ScriptContext): BranchApprovals {
+    return onWorkingIfAny(ctx, (model) => branchApprovalsOf(model.settings)) ?? branchApprovalsOf(undefined);
+  },
+
+  /**
+   * Main's owner only (a model manager): turn per-step approval on branches
+   * on (`"each_step"`) or off (`"none"`), like a protected-branch rule. Run it
+   * on Main; a person approves it, it lands as one revision in Main's
+   * history, and anyone else is refused by the model server. No-op when the
+   * rule is already `approvals`. Sign-offs and locks, library writes, file
+   * exports, proposing a merge to Main and closing a branch ask every time
+   * whatever the rule.
+   */
+  setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void {
+    const approvals = spec?.approvals;
+    if (approvals !== "each_step" && approvals !== "none") {
+      throw new ScriptBuildError('branches.setApprovals: approvals must be "each_step" (ask at each step) or "none" (no per-step approval on branches).');
+    }
+    if (workingSlice(ctx, "branches.setApprovals")?.branch) {
+      throw new ScriptBuildError('branches.setApprovals: the rule is set on Main. Run this script with branch: "main".');
+    }
+    const current = branches.approvals(ctx);
+    if (current === approvals) return;
+    ctx.edit({ type: "set_branch_approvals", approvals, expected: current });
   },
 
   /**

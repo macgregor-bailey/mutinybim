@@ -107,7 +107,13 @@ export interface LineageCaller {
 export const LINEAGE_COMPARE_MAX = 5000;
 
 const REQUEST_FAILED = "The model server couldn't do that just now; see its log. Try again.";
-const NO_RIGHTS = "This model server didn't say what you may do on its copies. Reconnect and try again.";
+/**
+ * The refusal when the server holds no per-copy rights for the caller (a local
+ * or development server, whose connections carry no copy grants): it can name
+ * no copy's role for them. Exported so a client can tell it from a failure.
+ */
+export const LINEAGE_NO_RIGHTS_WORDS = "This model server didn't say what you may do on its copies. Reconnect and try again.";
+const NO_RIGHTS = LINEAGE_NO_RIGHTS_WORDS;
 
 function authorOf(caller: LineageCaller): AuthorRef {
   if (caller.lineage?.personId) return { provider: UNSIGNED_PROVIDER_ID, subject: caller.lineage.personId, kind: "person" };

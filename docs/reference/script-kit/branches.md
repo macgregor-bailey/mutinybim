@@ -13,6 +13,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
+- [`branches.setApprovals`](#branchessetapprovals): Main's owner only: the model's branch approval rule, like a protected-branch setting. `"none"` (the default): an agent's ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval for anyone who may edit that branch, and its preview says `lands_without_approval: true`. `"each_step"`: a person approves every result on a branch, as on Main.
+- [`branches.approvals`](#branchesapprovals): Reads the branch approval rule on Main: `"none"` (agent edits on branches land without a per-step approval) or `"each_step"`.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 - [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
@@ -216,6 +218,64 @@ export default defineScript({
       // resolutions: [{ elementId: "sd-1", choose: "theirs" }],
     });
     ctx.label("Merge Plumbing into the unified construction set");
+  },
+});
+```
+
+</details>
+
+## branches.setApprovals
+
+Main's owner only: the model's branch approval rule, like a protected-branch setting. `"none"` (the default): an agent's ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval for anyone who may edit that branch, and its preview says `lands_without_approval: true`. `"each_step"`: a person approves every result on a branch, as on Main. Main always asks. Sign-offs and locks, library writes, file exports, `proposeMerge` and `close` ask every time whatever the rule. Run on Main; a person approves it and it lands as one revision in Main's history; the model server refuses it from anyone who doesn't manage the model. `branches.approvals(ctx)` reads the rule on Main.
+
+```ts
+setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
+```
+
+Topics: branch, branches, approval, approvals, protection, protected branch, main, owner, settings
+
+Search phrases: approval on branches, no approval on branch, yolo branch, protected branch, branch protection, stop asking for approval on branch, turn off branch approvals, approve every step on branches
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // On Main, as the model's owner: ask a person at each step on every branch.
+    branches.setApprovals(ctx, { approvals: "each_step" });
+    ctx.label("Ask for approval at each step on branches");
+  },
+});
+```
+
+</details>
+
+## branches.approvals
+
+Reads the branch approval rule on Main: `"none"` (agent edits on branches land without a per-step approval) or `"each_step"`. On a branch it reads the value Main had when the branch started; a preview's `lands_without_approval` says the rule in force.
+
+```ts
+approvals(ctx: ScriptContext): BranchApprovals
+```
+
+Topics: branch, branches, approval, approvals, protection
+
+Search phrases: branch approval rule, do branches need approval
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Branch approval rule", { approvals: branches.approvals(ctx) });
   },
 });
 ```

@@ -209,6 +209,10 @@ the job.
   across systems, anything touching approvals or sign-offs. Say why
   (`approval_reasons`).
 
+On a branch, `lands_without_approval: true` means the model's branch rule
+lets it land without asking (the owner sets it on Main with
+`branches.setApprovals`). Main always asks.
+
 Saving to the firm library always asks. Never change `approval` in
 `apply_with.args`. A saved script version may be run by other agents only
 after a person approves that version; you never approve a script version.

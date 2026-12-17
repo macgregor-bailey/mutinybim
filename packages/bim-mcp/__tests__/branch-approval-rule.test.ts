@@ -1,0 +1,155 @@
+/**
+ * @jest-environment node
+ *
+ * The branch approval rule (#1402), like a protected-branch setting: Main
+ * always asks a person; on a model whose owner hasn't turned per-step
+ * approval on (the default), an agent's ordinary work on a branch lands
+ * without a card: edits of any size, deletes, merges between branches and
+ * rebases. Proposing to Main, closing a branch and sign-off steps still
+ * ask. The owner turns it on with branches.setApprovals on Main; from then
+ * on every branch step asks, starting with the next apply.
+ */
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { BRANCH_APPROVALS_ON_MAIN_ONLY } from "@permitzip/bim-kernel";
+import { BRANCH_RULE_NOTE, LOCAL_SCHEMAS, createBimToolServer, elicitationApproval, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
+import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
+
+const REPO_ROOT = resolve(__dirname, "../../..");
+type Body = Record<string, unknown>;
+
+function bodyOf(result: unknown): Body {
+  const text = ((result as { content?: { text?: string }[] }).content ?? [])[0]?.text ?? "";
+  return text.trimStart().startsWith("{") ? (JSON.parse(text) as Body) : { message: text };
+}
+
+const script = (body: string, reads = "{}") =>
+  ['import { defineScript, branches } from "@permitzip/bim-script";', "export default defineScript({", '  kind: "layout",', `  reads: ${reads},`, "  parameters: {},", "  run(ctx) {", `    ${body}`, "  },", "});", ""].join("\n");
+const levels = (prefix: string, count: number, from: number) =>
+  script(`for (let i = 0; i < ${count}; i++) ctx.edit({ type: "create_level", levelId: \`${prefix}-\${i}\`, name: \`${prefix} \${i}\`, elevationMm: ${from} + i * 100 });`, "{ levels: true }");
+
+describe("the branch approval rule: no per-step approval on branches unless Main's owner turns it on", () => {
+  let models: LocalModelServer;
+  let client: Client;
+  /** Every proposal the gate saw, and how many times the person was actually asked. */
+  const proposals: ApprovalProposal[] = [];
+  let asked = 0;
+  const model_id = "branch-rule-demo";
+  const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
+
+  beforeAll(async () => {
+    installFirstPartyAddOns();
+    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    await models.seed(starterModel(model_id));
+    const local = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    // The shipped elicitation gate, with a person who says yes and is counted.
+    const inner = elicitationApproval();
+    const gate: ApprovalGate = {
+      mode: "elicitation",
+      async decide(extra, proposal) {
+        proposals.push(proposal);
+        return inner.decide(extra, proposal, { confirm: async () => { asked += 1; return "approved"; } });
+      },
+    };
+    const server = createBimToolServer({ host: { ...local, approvals: gate }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    client = new Client({ name: "branch-approval-rule", version: "1.0.0" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await client.close();
+    await models.close();
+  });
+
+  const preview = async (source: string, extra: Body = {}) => {
+    const body = await call("bim_run_script", { model_id, ...extra, script: { source } });
+    expect(body).toMatchObject({ status: "previewed" });
+    return body;
+  };
+  const apply = async (body: Body) => call("bim_apply_output", (body.apply_with as { args: Body }).args);
+  /** Applies a preview and says whether the person was asked. */
+  const applyCounting = async (body: Body) => {
+    const before = asked;
+    const result = await apply(body);
+    return { result, asked: asked > before };
+  };
+
+  let onA = "";
+  let onB = "";
+
+  it("lands ordinary branch work without a card, edits of any size and deletes included; Main still asks", async () => {
+    const created = await applyCounting(await preview(script('branches.create(ctx, { name: "Architect A" });'), { branch: "main" }));
+    expect(created.result).toMatchObject({ status: "saved", branch_result: "started" });
+    onA = `${model_id}~${(created.result.branch as { id: string }).id}`;
+
+    // 60 new levels on the branch: more than a session approval may cover, still no card.
+    const big = await preview(levels("lvl-a", 60, 20000));
+    expect(big).toMatchObject({ approval: "ask_every_time", lands_without_approval: true, approval_rule: expect.stringContaining("branches.setApprovals") });
+    const landed = await applyCounting(big);
+    expect(landed.asked).toBe(false);
+    expect(landed.result).toMatchObject({ status: "saved", approved_by: "branch_rule", approval_note: BRANCH_RULE_NOTE });
+    expect((await models.head(onA))!.elements["lvl-a-59"]).toBeDefined();
+    expect(proposals.at(-1)).toMatchObject({ modelId: onA, branchRule: { approvals: "none" } });
+
+    const removal = await preview(script('ctx.edit({ type: "delete_elements", ids: ["lvl-a-0"], policy: "disconnect" });', "{ levels: true }"));
+    expect(removal).toMatchObject({ lands_without_approval: true });
+    const removed = await applyCounting(removal);
+    expect(removed).toMatchObject({ asked: false, result: { status: "saved", approved_by: "branch_rule" } });
+    expect((await models.head(onA))!.elements["lvl-a-0"]).toBeUndefined();
+
+    // Main is protected: it asks, and its preview doesn't claim otherwise.
+    const onMain = await preview(levels("lvl-main", 1, 30000), { branch: "main" });
+    expect(onMain).not.toHaveProperty("lands_without_approval");
+    const mainLanded = await applyCounting(onMain);
+    expect(mainLanded).toMatchObject({ asked: true, result: { status: "saved" } });
+    expect(mainLanded.result).not.toHaveProperty("approved_by");
+  }, 240_000);
+
+  it("lands a merge between branches without a card, and still asks to propose to Main or close a branch", async () => {
+    const b = await apply(await preview(script('branches.create(ctx, { name: "Engineer B", from: "main" });'), { branch: "main" }));
+    onB = `${model_id}~${(b.branch as { id: string }).id}`;
+    expect(await apply(await preview(levels("lvl-b", 1, 40000), { branch: "Engineer B" }))).toMatchObject({ status: "saved", approved_by: "branch_rule" });
+
+    const merge = await preview(script('branches.mergeInto(ctx, { source: "Engineer B", target: "Architect A", summary: "Bring B in" });'), { branch: "Architect A" });
+    expect(merge).toMatchObject({ kind: "branch_action", lands_without_approval: true });
+    const merged = await applyCounting(merge);
+    expect(merged).toMatchObject({ asked: false, result: { status: "saved", approved_by: "branch_rule" } });
+    expect((await models.head(onA))!.elements["lvl-b-0"]).toBeDefined();
+
+    const propose = await preview(script('branches.proposeMerge(ctx, { summary: "A to Main" });'), { branch: "Architect A" });
+    expect(propose).not.toHaveProperty("lands_without_approval");
+    expect((await applyCounting(propose)).asked).toBe(true);
+  }, 240_000);
+
+  it("is set on Main by its owner: then every branch step asks, from the next apply on", async () => {
+    // A preview made while the rule was off...
+    const waiting = await preview(levels("lvl-wait", 1, 50000), { branch: "Architect A" });
+    expect(waiting).toMatchObject({ lands_without_approval: true });
+
+    // ...a branch can't change the rule...
+    const fromBranch = await call("bim_run_script", { model_id, branch: "Architect A", script: { source: script('branches.setApprovals(ctx, { approvals: "each_step" });') } });
+    expect(JSON.stringify(fromBranch)).toContain("the rule is set on Main");
+    const raw = await call("bim_run_script", { model_id, branch: "Architect A", script: { source: script('ctx.edit({ type: "set_branch_approvals", approvals: "each_step", expected: "none" });') } });
+    expect(JSON.stringify(raw)).toContain(BRANCH_APPROVALS_ON_MAIN_ONLY);
+
+    // ...the owner turns per-step approval on, on Main, which itself asks.
+    const turnOn = await preview(script('branches.setApprovals(ctx, { approvals: "each_step" });'), { branch: "main" });
+    expect(turnOn).toMatchObject({ approval: "ask_every_time" });
+    expect((await applyCounting(turnOn))).toMatchObject({ asked: true, result: { status: "saved" } });
+    const read = await call("bim_run_script", { model_id, branch: "main", script: { source: script('ctx.report("rule", branches.approvals(ctx));') } });
+    expect(JSON.stringify(read.report)).toContain("each_step");
+
+    // The waiting preview now asks.
+    const late = await applyCounting(waiting);
+    expect(late).toMatchObject({ asked: true, result: { status: "saved" } });
+    expect(late.result).not.toHaveProperty("approved_by");
+
+    const next = await preview(levels("lvl-after", 1, 51000), { branch: "Engineer B" });
+    expect(next).not.toHaveProperty("lands_without_approval");
+    expect((await applyCounting(next)).asked).toBe(true);
+    expect((await models.head(onB))!.elements["lvl-after-0"]).toBeDefined();
+  }, 240_000);
+});

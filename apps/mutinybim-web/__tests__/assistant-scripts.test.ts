@@ -129,6 +129,10 @@ async function waitingApproval(cookie: string): Promise<string> {
   throw new Error("no approval request appeared");
 }
 
+/** #1402: the model owner's branch approval rule, set on Main. */
+const APPROVALS_SCRIPT = (approvals: "each_step" | "none") => `import { defineScript, branches } from "@permitzip/bim-script";
+  export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.setApprovals(ctx, { approvals: ${JSON.stringify(approvals)} }); } });`;
+
 const LEVEL_SCRIPT = (id: string, name: string, mm: number) =>
   [
     'import { defineScript } from "@permitzip/bim-script";',
@@ -644,6 +648,8 @@ test("#1401: a pending approval on a person's own branch names that branch and s
     return call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
   };
   try {
+    // This model's owner asks for a person's approval at each step on branches (#1402); the default lands branch work without a card.
+    expect(await land(client, { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: APPROVALS_SCRIPT("each_step") } })).toMatchObject({ status: "saved" });
     const started = await land(client, { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: branchScript("Architect A") } });
     expect(started).toMatchObject({ status: "saved", branch_result: "started" });
     const onA = `${modelId}~${(started.branch as { id: string }).id}`;
@@ -719,6 +725,56 @@ test("#1401: a pending approval on a person's own branch names that branch and s
     expect(branchId).toBeTruthy();
   } finally { await client.close(); await elsewhere.close(); }
 }, 180_000);
+
+test("#1402: by default an assistant's branch edit lands without an approval card; only the model's owner turns per-step approval on", async () => {
+  const owner = await signUp("rule-owner@example.test", "Rule owner");
+  const editorEmail = "rule-editor@example.test";
+  const editor = await signUp(editorEmail, "Rule editor");
+  const modelId = await makeModel(owner, "Branch rule example");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: editorEmail, role: "edit" });
+  const ownerClient = await connect(await signInAssistant(owner), () => "accept");
+  const editorClient = await connect(await signInAssistant(editor), () => "accept");
+  const wallScript = (id: string) => `import { defineScript } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: { levels: true, kinds: ["wall"] }, parameters: {}, run(ctx) {
+      const levelId = ctx.model.levels()[0].id;
+      ctx.edit({ type: "create_element", kind: "wall", elementId: ${JSON.stringify(id)}, levelId, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { thicknessMm: 150 } });
+    } });`;
+  const reads = { levels: true, kinds: ["wall"] };
+  try {
+    const preview = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: `import { defineScript, branches } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: "Editor work", from: "main" }); } });` } });
+    const started = await call(editorClient, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(started).toMatchObject({ status: "saved", branch_result: "started" });
+    const onBranch = `${modelId}~${(started.branch as { id: string }).id}`;
+
+    // A wall with a plan review: on Main it waits for the approvals page; on the editor's branch it lands.
+    const wall = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { reads, source: wallScript("rule-wall") } });
+    expect(wall).toMatchObject({ status: "previewed", lands_without_approval: true });
+    const landed = await call(editorClient, "bim_apply_output", (wall.apply_with as { args: Body }).args);
+    expect(landed).toMatchObject({ status: "saved", approved_by: "branch_rule" });
+    expect(await (await fetch(`${base}/approvals`, { headers: { cookie: editor } })).text()).not.toMatch(/\/approvals\/[0-9a-f-]{36}"/);
+    expect((await app!.models.headFor(modelId, onBranch))?.elements["rule-wall"]).toBeDefined();
+
+    // An editor can't change the rule; the model's owner can.
+    const editorTry = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: APPROVALS_SCRIPT("each_step") } });
+    expect(editorTry).toMatchObject({ status: "previewed" });
+    const refused = await call(editorClient, "bim_apply_output", (editorTry.apply_with as { args: Body }).args);
+    expect(JSON.stringify(refused)).toContain("Only the model's owner");
+    const ownerSet = await call(ownerClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: APPROVALS_SCRIPT("each_step") } });
+    expect(await call(ownerClient, "bim_apply_output", (ownerSet.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+
+    // Now the editor's next branch wall waits for a person.
+    const next = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: onBranch, script: { reads, source: wallScript("rule-wall-2") } });
+    expect(next).toMatchObject({ status: "previewed" });
+    expect(next).not.toHaveProperty("lands_without_approval");
+    const waiting = await call(editorClient, "bim_apply_output", (next.apply_with as { args: Body }).args);
+    expect(waiting).toMatchObject({ status: "not_approved" });
+    expect(String(waiting.message)).toMatch(/\/approvals\//);
+  } finally {
+    await ownerClient.close();
+    await editorClient.close();
+  }
+}, 240_000);
 
 test("a collaborator's assistant finds both branches it made on a shared model, by name and id", async () => {
   const owner = await signUp("shared-owner@example.test", "Shared owner");
@@ -1395,6 +1451,13 @@ test.each([
   const owner = await app!.db.userByEmail("sam@example.com");
   if (!owner) throw new Error("no model owner");
   const host = await app!.models.host(modelId);
+  // The owner asks for approval at each step on this model's branches (#1402), so the branch apply waits for a person.
+  const ruleBase = await host.main.sequencer.head();
+  expect(await host.main.sequencer.submit({
+    idempotencyKey: "owner-turns-on-branch-approvals", baseRevision: ruleBase.revision,
+    actor: { id: owner.id, name: owner.display_name, kind: "human" },
+    command: { type: "set_branch_approvals", approvals: "each_step", expected: "none" },
+  })).toMatchObject({ status: "committed" });
   const mainBefore = await host.main.sequencer.head();
   const branch = await host.registry.create({ baseModelId: modelId, name: "Option A", baseRevision: mainBefore.revision, createdBy: owner.id });
   const other = await host.registry.create({ baseModelId: modelId, name: "Option B", baseRevision: mainBefore.revision, createdBy: owner.id });

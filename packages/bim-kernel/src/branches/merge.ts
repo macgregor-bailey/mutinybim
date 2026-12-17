@@ -26,7 +26,7 @@ import type { DrawingItem, Viewport } from "../documents";
 import { noteText } from "../annotation/rich-text";
 import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
-import { readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
+import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
 import { danglingReferenceConflicts } from "./merge-refs";
 import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
@@ -938,6 +938,7 @@ const MODEL_SETTINGS_KEYS = [
   "requirementsSources",
   "strictProvenance",
   "unitSystem",
+  "branchApprovals",
 ] as const;
 
 type ModelSettingsKey = (typeof MODEL_SETTINGS_KEYS)[number];
@@ -948,6 +949,7 @@ function normalizeSettingValue(settings: ModelSettings, key: ModelSettingsKey): 
   const raw = settings[key];
   if (key === "unitSystem") return raw ?? "imperial";
   if (key === "strictProvenance") return raw ?? false;
+  if (key === "branchApprovals") return raw ?? DEFAULT_BRANCH_APPROVALS;
   return raw;
 }
 
