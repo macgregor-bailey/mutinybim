@@ -28,7 +28,8 @@ import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
 import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
-import { danglingReferenceConflicts } from "./merge-refs";
+import { danglingReferenceConflicts, mergeElementName } from "./merge-refs";
+export { mergeElementName } from "./merge-refs";
 import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
@@ -227,19 +228,6 @@ function content(el: BimElement | null): string {
 /** Whether two records hold the same content for merging (bookkeeping such as version counters ignored). */
 export function sameMergeContent(a: BimElement | null, b: BimElement | null): boolean {
   return content(a) === content(b);
-}
-
-function textField(el: BimElement | null, key: "mark" | "name" | "label"): string | null {
-  if (el === null || !(key in el)) return null;
-  const value: unknown = Reflect.get(el, key);
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-}
-
-/** What people call an element in a conflict: its mark, name or label, else its kind and id. */
-export function mergeElementName(el: BimElement | null, id: ElementId): string {
-  const named = textField(el, "mark") ?? textField(el, "name") ?? textField(el, "label");
-  if (named) return named;
-  return el ? `${el.kind.replace(/_/g, " ")} ${id}` : id;
 }
 
 function conflictWords(id: ElementId, base: BimElement | null, main: BimElement | null, branch: BimElement | null): string {

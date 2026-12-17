@@ -40,6 +40,7 @@ import { confirmAddress, shareByInvitation } from "../__fixtures__/invitation";
 import { seedTeamShare } from "../__fixtures__/team-share";
 import { ApprovalNotices } from "../client/ApprovalNotices";
 import { createApp, type App } from "../src/app";
+import { approvalStanding, type ApprovalPlanEvidence } from "../src/approval-plan";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
 import { localScripts, type HostedScripts } from "../src/script-sandbox";
@@ -628,6 +629,19 @@ test("a physical script routes to exact before/after review, with restart, light
     } finally { await next.close(); }
   } finally { await client.close(); }
 }, 120_000);
+
+test("#1401: an approval requires complete history on the requested branch", async () => {
+  const review: ApprovalPlanEvidence = { format: "script-plan/v1", baseRevision: 10, touchedIds: ["wall"], plan: { panels: [], omitted: 0 } };
+  const head = { modelId: "home~a", revision: 12 };
+  const first = { revision: 11, elements: [{ id: "elsewhere" }] };
+  const last = { revision: 12, elements: [] };
+  for (const history of [null, [], [first], [last], [first, first], [first, last, last]]) {
+    expect(await approvalStanding(review, head.modelId, head, async () => history)).toEqual({ state: "stale" });
+  }
+  expect(await approvalStanding(review, "home", head, async () => [first, last])).toEqual({ state: "stale" });
+  expect(await approvalStanding(review, head.modelId, head, async () => [first, last])).toMatchObject({ state: "rebased" });
+  expect(await approvalStanding(review, head.modelId, head, async () => [first, { ...last, removedIds: ["wall"] }])).toMatchObject({ state: "conflict", ids: ["wall"] });
+});
 
 test("#1401: a pending approval on a person's own branch names that branch and stays approvable while Main and another branch move", async () => {
   const owner = await signUp("branch-approver@example.test", "Branch approver");

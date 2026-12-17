@@ -1,5 +1,5 @@
 import { graphicSegments, levelOf, partPlanOutline, planGraphicsContext, planGraphicsOf, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
-import type { ScriptApprovalPlan } from "@permitzip/bim-mcp";
+import { MAX_TOUCHED_IDS, type ScriptApprovalPlan } from "@permitzip/bim-mcp";
 
 const MAX_RECORDS = 24;
 const MAX_LEVELS = 4;
@@ -99,7 +99,7 @@ export interface ApprovalPlanEvidence {
 }
 
 /** Touched ids a waiting plan keeps (the tool server sends at most this many). */
-export const MAX_PLAN_TOUCHED_IDS = 5000;
+export const MAX_PLAN_TOUCHED_IDS = MAX_TOUCHED_IDS;
 
 /** A bounded, server-authored review payload in the existing approval row. */
 export function approvalPlanEvidence(value: unknown): ApprovalPlanEvidence | undefined {
@@ -136,14 +136,17 @@ export async function approvalStanding(
   review: ApprovalPlanEvidence,
   modelId: string,
   head: { readonly modelId: string; readonly revision: number } | null,
-  changesSince: (revision: number) => Promise<readonly { readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[]>,
+  changesSince: (revision: number) => Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>,
 ): Promise<ApprovalStanding> {
   if (!head || head.modelId !== modelId || head.revision < review.baseRevision) return { state: "stale" };
   if (head.revision === review.baseRevision) return { state: "current" };
-  if (!review.touchedIds) return { state: "stale" };
+  if (!review.touchedIds?.length) return { state: "stale" };
   const touched = new Set(review.touchedIds);
   const hit = new Set<string>();
   const later = await changesSince(review.baseRevision);
+  // A missing, compacted or advancing history cannot prove a disjoint edit.
+  if (!later || later.length !== head.revision - review.baseRevision ||
+      later.some((cs, i) => cs.revision !== review.baseRevision + i + 1)) return { state: "stale" };
   for (const cs of later) {
     for (const el of cs.elements) if (touched.has(el.id)) hit.add(el.id);
     for (const id of cs.removedIds ?? []) if (touched.has(id)) hit.add(id);

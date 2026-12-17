@@ -16,6 +16,8 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
+import { mergeIntoFields } from "../src/scripts/tools";
+
 const REPO_ROOT = resolve(__dirname, "../../..");
 type Body = Record<string, unknown>;
 
@@ -27,6 +29,18 @@ function bodyOf(result: unknown): Body {
 const script = (body: string, reads = "{}") =>
   ['import { defineScript, branches } from "@permitzip/bim-script";', "export default defineScript({", '  kind: "layout",', `  reads: ${reads},`, "  parameters: {},", "  run(ctx) {", `    ${body}`, "  },", "});", ""].join("\n");
 const level = (id: string, name: string, mm: number) => script(`ctx.edit({ type: "create_level", levelId: ${JSON.stringify(id)}, name: ${JSON.stringify(name)}, elevationMm: ${mm} });`, "{ levels: true }");
+
+it("reports a shortened dependent list even for a single conflict", () => {
+  const dependentIds = Array.from({ length: 51 }, (_, i) => `wall-${i}`);
+  const result = {
+    status: "conflict", source: {}, target: {}, creates: [], edits: [], deletes: [], autoMergedIds: [],
+    conflicts: [{ elementId: "mezzanine", kind: "deleted_on_branch", dependentIds }],
+  } as unknown as Parameters<typeof mergeIntoFields>[0];
+  expect(mergeIntoFields(result).merge_into).toMatchObject({
+    ids_truncated: true, conflicts: [{ dependentIds: dependentIds.slice(0, 50), dependentIdCount: 51 }],
+  });
+  expect(dependentIds).toHaveLength(51);
+});
 
 describe("an approval on a branch names that branch and survives work elsewhere", () => {
   let models: LocalModelServer;
@@ -68,10 +82,16 @@ describe("an approval on a branch names that branch and survives work elsewhere"
   };
 
   it("pins the session's branch into apply_with and the approval, then lands there after edits on another branch and on Main", async () => {
+    // A bare Main preview must not follow a later switch on this same thread.
+    const pendingMain = await preview(level("lvl-before", "Before switch", 3500));
     const a = await call("bim_apply_output", await preview(script('branches.create(ctx, { name: "Architect A" });')));
     expect(a).toMatchObject({ status: "saved", branch_result: "started", thread: "switched", routing_note: expect.stringContaining('later calls without branch (from any agent sharing this connection)') });
     const aId = (a.branch as { id: string }).id;
     const onA = `${model_id}~${aId}`;
+    expect(await call("bim_apply_output", pendingMain)).toMatchObject({ status: "saved" });
+    expect((await models.head(onA))!.elements["lvl-before"]).toBeUndefined();
+    expect((await models.head(model_id))!.elements["lvl-before"]).toBeDefined();
+    expect(asked.at(-1)?.modelId).toBe(model_id);
 
     // No branch argument: the session is on A after branches.create.
     const pending = await preview(level("lvl-a", "A level", 4000));
@@ -125,10 +145,14 @@ describe("an approval on a branch names that branch and survives work elsewhere"
 
   it("keeps a waiting approval valid when an unrelated writer moves the same branch, and refuses an overlapping one with its ids", async () => {
     const onA = { branch: "Architect A" };
+    const action = await preview(script('branches.create(ctx, { name: "Pending copy" });'), onA);
     const pending = await preview(level("lvl-r1", "Rebase one", 11000), onA);
     const previewed = Number(pending.base_revision);
     // Another writer lands a disjoint change on the same branch while the card waits.
     expect(await call("bim_apply_output", await preview(level("lvl-r2", "Rebase two", 12000), onA))).toMatchObject({ status: "saved" });
+    const before = asked.length;
+    expect(await call("bim_apply_output", action)).toMatchObject({ status: "stale_preview", nothing_changed: true });
+    expect(asked).toHaveLength(before);
     const saved = await call("bim_apply_output", pending);
     expect(saved).toMatchObject({ status: "saved", rebased_from_revision: previewed });
     expect(asked.at(-1)).toMatchObject({ outputEvidence: { baseRevision: previewed }, rebasedOnto: previewed + 1, touchedIds: ["lvl-r1"] });

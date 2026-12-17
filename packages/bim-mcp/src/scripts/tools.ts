@@ -929,7 +929,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     if (args.baseRevision !== undefined && head.revision > args.baseRevision && typeof session.request === "function") {
       try {
         const ans = await session.request({ type: "changed_between", from: args.baseRevision, to: head.revision });
-        if (ans.type === "changed_between_result") interveningChangedIds = ans.ids;
+        if (ans.type === "changed_between_result" && !ans.truncated) interveningChangedIds = ans.ids;
       } catch {
         // Servers without history:revision_reads fall back to element authoredRev inspection.
       }
@@ -1444,10 +1444,13 @@ export const MERGE_INTO_CONFLICTS_SHOWN = 25;
  * MERGE_INTO_IDS_SHOWN and adds `<list>_count` with the total, so the answer
  * stays a few KB. A small merge answers exactly as before.
  */
-function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
+export function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
   const cut = <T>(name: string, list: readonly T[], shown: number): Record<string, unknown> =>
     list.length <= shown ? { [name]: list } : { [name]: list.slice(0, shown), [`${name}_count`]: list.length };
-  const truncated = r.creates.length > MERGE_INTO_IDS_SHOWN || r.edits.length > MERGE_INTO_IDS_SHOWN || r.deletes.length > MERGE_INTO_IDS_SHOWN || r.autoMergedIds.length > MERGE_INTO_IDS_SHOWN || r.conflicts.length > MERGE_INTO_CONFLICTS_SHOWN;
+  const conflicts = r.conflicts.slice(0, MERGE_INTO_CONFLICTS_SHOWN);
+  const truncated = r.creates.length > MERGE_INTO_IDS_SHOWN || r.edits.length > MERGE_INTO_IDS_SHOWN ||
+    r.deletes.length > MERGE_INTO_IDS_SHOWN || r.autoMergedIds.length > MERGE_INTO_IDS_SHOWN ||
+    conflicts.length < r.conflicts.length || conflicts.some((c) => (c.dependentIds?.length ?? 0) > MERGE_INTO_IDS_SHOWN);
   return {
     merge_into: {
       status: r.status,
@@ -1460,8 +1463,11 @@ function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>
       ...cut("edits", r.edits, MERGE_INTO_IDS_SHOWN),
       ...cut("deletes", r.deletes, MERGE_INTO_IDS_SHOWN),
       ...cut("auto_merged_ids", r.autoMergedIds, MERGE_INTO_IDS_SHOWN),
-      ...cut("conflicts", r.conflicts.map((c) => (c.dependentIds && c.dependentIds.length > MERGE_INTO_IDS_SHOWN ? { ...c, dependentIds: c.dependentIds.slice(0, MERGE_INTO_IDS_SHOWN), dependentIdCount: c.dependentIds.length } : c)), MERGE_INTO_CONFLICTS_SHOWN),
-      ...(truncated ? { ids_truncated: true, ids_hint: `Lists past ${MERGE_INTO_IDS_SHOWN} ids show the first ${MERGE_INTO_IDS_SHOWN}; <list>_count is the total. Read the rest with a script (branches.list, ctx.model) on the branch.` } : {}),
+      conflicts: conflicts.map((c) => c.dependentIds && c.dependentIds.length > MERGE_INTO_IDS_SHOWN
+        ? { ...c, dependentIds: c.dependentIds.slice(0, MERGE_INTO_IDS_SHOWN), dependentIdCount: c.dependentIds.length }
+        : c),
+      ...(r.conflicts.length > conflicts.length ? { conflicts_count: r.conflicts.length } : {}),
+      ...(truncated ? { ids_truncated: true, ids_hint: `Showing up to ${MERGE_INTO_IDS_SHOWN} ids per list and ${MERGE_INTO_CONFLICTS_SHOWN} conflicts. See <list>_count or dependentIdCount for totals. Read the rest with a script (branches.list, ctx.model) on the branch.` } : {}),
       ...(r.revision !== undefined ? { revision: r.revision } : {}),
       ...(r.sourceClosed ? { source_closed: true } : {}),
     },
@@ -2667,7 +2673,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         // branches.checkout, even with no branch argument. Approvals and stale checks then compare
         // against that branch's head, never Main's (a Main edit can't grey out a branch approval).
         const landedModelId = landedModelIdOf(effectiveModelId, pin, run.head.modelId);
-        const landedBranch = landedModelId !== effectiveModelId ? undefined : effectiveBranch;
+        // Main is also a concrete target. A bare id could follow a later checkout.
+        const landedBranch = landedModelId !== effectiveModelId ? undefined
+          : !pin && run.branchesAvailable && effectiveModelId && !parseBranchModelId(effectiveModelId) ? "main" : effectiveBranch;
         let parsedClashes: RunClashesInput | undefined;
         if (typeof args.clashes === "boolean") {
           parsedClashes = args.clashes;
@@ -3272,7 +3280,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           actionReceipt: args.action_receipt_id ?? null,
         })).digest("hex");
         const strictRevision = Boolean(pin || args.action_receipt_id || (helpers.approvals.pinBaseRevision && !helpers.approvals.rebaseUnchangedOutput));
-        const alreadyLanded = strictRevision ? undefined : landedPreviews.get(landingKey);
+        // A host that pins approvals owns retries. Rebasing an edit does not
+        // authorize sharing or replaying a previously approved response.
+        const allowReplay = !strictRevision && !helpers.approvals.pinBaseRevision;
+        const alreadyLanded = allowReplay ? landedPreviews.get(landingKey) : undefined;
         if (alreadyLanded) return await replayLanding(helpers, extra, normArgs, lib.callerId, alreadyLanded);
         const overflowAtStart = landedPreviews.analysisOverflow;
         const target = { ...pinnedArgs, selection: bound.selection, baseRevision: args.base_revision, ...(!strictRevision ? { seedRevision: args.base_revision } : {}) };
@@ -3289,7 +3300,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (got.closeTarget && !got.closeTarget.ok) {
           return json({ status: "refused", kind: "branch_action", action: "close", message: got.closeTarget.message, nothing_changed: true });
         }
-        const differs = mismatch(pinnedArgs, got, run, strictRevision, resolved.script.reads);
+        // Only an ordinary edit with bounded evidence can survive a deferred
+        // approval. A branch action, file, analysis or pinned review is exact.
+        const touches = got.output.kind === "edits" && !got.output.reviewActions && !got.output.exports?.length && !got.output.analyses?.length
+          ? touchedIdsOf(got.change.changedIds, resolved.script.reads, run.slice.selection) : null;
+        const exact = strictRevision || Boolean(helpers.approvals.pinBaseRevision &&
+          (!touches?.length || (run.slice.revision > args.base_revision && !run.interveningChangedIds)));
+        const differs = mismatch(pinnedArgs, got, run, exact, resolved.script.reads);
         if (differs) return json({
           ...differs,
           ...(differs.conflicting_element_ids ? conflictFields(differs.conflicting_element_ids) : {}),
@@ -3538,7 +3555,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             scope: createHash("sha256").update(canonicalJson(landingScope)).digest("hex"),
             revision: args.base_revision,
           };
-          if (!strictRevision) {
+          if (allowReplay) {
             // Another apply may have started or landed while we checked the script.
             // Wait for its receipt, never share the first caller's raw response.
             const pending = pendingWritebacks.get(landingKey);
@@ -3600,7 +3617,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               message: `Saved ${totalWritten} external analysis writeback command${totalWritten === 1 ? "" : "s"}${lastRev !== undefined ? ` at Rev ${lastRev}` : ""}.`,
               ...(rebasedFrom !== undefined ? { rebased_from_revision: rebasedFrom } : {}),
             });
-            if (!strictRevision) landedPreviews.record(landingKey, result, scriptLandingAccess(run, lib.callerId), analysisBase);
+            if (allowReplay) landedPreviews.record(landingKey, result, scriptLandingAccess(run, lib.callerId), analysisBase);
             return result;
           }
           return json({
@@ -3629,7 +3646,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           level: normArgs.level ?? null, zone: normArgs.zone ?? null, values: bound.values, selection: bound.selection ?? [],
         });
         const planReview = "after" in got.change ? helpers.reviewScriptPlan?.(run.head, got.change.after, got.change.changedIds) : undefined;
-        const touched = touchedIdsOf(got.change.changedIds, resolved.script.reads, run.slice.selection);
+        const touched = exact ? null : touches;
         const branchRule = branchRuleEligible(got.change, { exports: exports.length, analyses: analyses.length, receipt: Boolean(receipt) })
           ? await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId)
           : undefined;
@@ -3738,7 +3755,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         );
 
         if (mismatchObserved) {
-          if (strictRevision || mismatchObserved.modelChanged || mismatchObserved.currentRevision <= activeRevision) {
+          if (exact || mismatchObserved.modelChanged || mismatchObserved.currentRevision <= activeRevision) {
             const stale = staleBaseToolResult(activeRevision, mismatchObserved.currentRevision, mismatchObserved.modelChanged);
             return receipt ? withActionResult(stale, receipt) : stale;
           }
@@ -3755,7 +3772,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...("refused" in retryGot ? { retry_refusal: clip(retryGot.refused) } : {}),
             });
           }
-          const retryDiffers = mismatch(pinnedArgs, retryGot, retryRun, false, resolved.script.reads);
+          const retryDiffers = mismatch(pinnedArgs, retryGot, retryRun,
+            Boolean(helpers.approvals.pinBaseRevision && !retryRun.interveningChangedIds), resolved.script.reads);
           const [retryBatch] = retryGot.output.batches;
           if (retryDiffers || !retryBatch || retryGot.output.batches.length !== 1) {
             return staleBaseToolResult(activeRevision, retryRun.slice.revision, false, {
@@ -3790,7 +3808,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         }
 
         const finalResult = receipt ? withActionResult(result, receipt) : withRuleNote(withRebasedField(result, effectiveRebasedFrom), ruleApproved);
-        if (!strictRevision && activeExports.length === 0) landedPreviews.record(landingKey, finalResult, scriptLandingAccess(activeRun, lib.callerId));
+        if (allowReplay && activeExports.length === 0) landedPreviews.record(landingKey, finalResult, scriptLandingAccess(activeRun, lib.callerId));
         return finalResult;
       } catch (err) {
         if (!sendingReviewedAction && (err instanceof ScriptToolRefusal || err instanceof ScriptOutputError)) {
@@ -4234,7 +4252,7 @@ function switchedThreadNote(modelId: string, branchId: string, name: string): st
 function touchedIdsOf(changedIds: readonly string[], reads: ScriptReads | undefined, selection: readonly string[]): readonly string[] | null {
   const explicit = reads?.ids === "selection" ? selection : (reads?.ids ?? []);
   const all = [...new Set([...changedIds, ...explicit])];
-  return all.length <= MAX_TOUCHED_IDS ? all : null;
+  return all.length <= MAX_TOUCHED_IDS && all.every((id) => id.length > 0 && id.length <= 200) ? all : null;
 }
 
 /** How to run work too big for one undo step: in parts, each its own preview and apply. */

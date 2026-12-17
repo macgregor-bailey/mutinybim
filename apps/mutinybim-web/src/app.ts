@@ -1882,9 +1882,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!head) return notFound();
           // #1401: compare with the exact model or branch the plan changes; later work that touches none of its ids leaves it approvable.
           const changesSinceOn = models.changesSinceOn?.bind(models);
-          standing = changesSinceOn
-            ? await approvalStanding(review, pending.modelId, head, async (revision) => (await changesSinceOn(baseModelId, pending.modelId, revision)) ?? [])
-            : head.revision === review.baseRevision ? { state: "current" } : { state: "stale" };
+          standing = await approvalStanding(review, pending.modelId, head,
+            async (revision) => changesSinceOn ? changesSinceOn(baseModelId, pending.modelId, revision) : null);
         }
         const stale = !standingAllowsApproval(standing);
         if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale, standing), headers);

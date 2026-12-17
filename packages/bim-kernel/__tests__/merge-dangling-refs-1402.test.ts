@@ -13,6 +13,7 @@
  */
 import {
   asElementId,
+  mergeDependencies,
   mergeReferencedIds,
   planBranchMergeInto,
   resolveThreeWayMerge,
@@ -46,6 +47,20 @@ describe("merges and the records a removal would strand (#1402)", () => {
   test("names every level reference a record carries", () => {
     expect(mergeReferencedIds(wall("w1", "L6"))).toEqual(["L6"]);
     expect(mergeReferencedIds(slab("s1", "ROOF"))).toEqual(["ROOF"]);
+  });
+
+  test("a wall tied to a surface needs that same support for partial landing and deletion checks", () => {
+    const roof = slab("deck", "ROOF");
+    const tied = {
+      ...wall("w", "L1"),
+      placement: { kind: "line", levelId: "L1", start: { x: 0, y: 0 }, end: { x: 1000, y: 0 }, topSurface: { to: "structure", elementId: roof.id } },
+    } as unknown as BimElement;
+    const current = [...base, roof];
+    const result = threeWayMerge(reader(current), reader([...current, tied]), reader(base), [roof.id], [tied.id]);
+    expect(result.conflicts).toMatchObject([{ elementId: roof.id, dependentIds: [tied.id] }]);
+    expect(result.writes).toEqual([]);
+    const dependencies = mergeDependencies(new Map([[tied.id, tied], [roof.id, roof]]), { connectionsOf: () => [] });
+    expect(dependencies.get(tied.id)).toEqual([roof.id]);
   });
 
   test("branch-to-branch: the level deletes conflict with the records on them; nothing is orphaned", () => {
