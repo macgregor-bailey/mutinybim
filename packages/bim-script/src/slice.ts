@@ -51,13 +51,30 @@ import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 export const SLICE_FORMAT = "mutinybim-slice";
 
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
+/** A merge proposal from a branch into its parent that people have not finished deciding. */
+export interface SliceBranchProposal {
+  readonly id: string;
+  /** As the host's proposal store keeps it: `open` (nothing landed yet) or `partly_merged`. */
+  readonly state: string;
+}
+
 export interface SliceBranchInfo {
   readonly id: string;
   readonly name: string;
+  /**
+   * `open`, `merge_proposed`, `merged` or `closed`. A branch whose merge waits for approval normally stays
+   * `open` here: read `proposal` to tell whether its changes are still waiting to reach Main.
+   */
   readonly state: string;
   readonly baseRevision: number;
   /** #1339: the branch this one was started from; null (or absent, on an older host) when it was started from Main. */
   readonly parentId?: string | null;
+  /**
+   * The branch's merge proposal still waiting for approval, or null when the host knows it has none (or the branch
+   * merged or closed). Absent: this host can't tell (an older host, one without merge proposals, or a standalone
+   * server, which knows only the proposals made through it).
+   */
+  readonly proposal?: SliceBranchProposal | null;
 }
 
 export interface ModelSlice {
@@ -219,6 +236,7 @@ const sliceBranchInfoSchema = z.object({
   state: z.string().min(1).max(40),
   baseRevision: z.number().int().min(0),
   parentId: z.string().min(1).max(64).nullable().optional(),
+  proposal: z.object({ id: z.string().min(1).max(200), state: z.string().min(1).max(40) }).nullable().optional(),
 });
 
 const linkedSurfaceElementSchema = z.object({

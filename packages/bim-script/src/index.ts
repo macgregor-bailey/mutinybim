@@ -25,6 +25,7 @@ export {
   type ModelSlice,
   type ScriptAddOn,
   type SliceBranchInfo,
+  type SliceBranchProposal,
   type SliceModelOptions,
   type SliceReader,
   type ScriptUndoHistory,

@@ -1615,8 +1615,8 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
-/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). */
-export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null }
+/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its merge proposal still waiting for approval (state "open" or "partly_merged"), null when none, absent when the host can't tell. A branch awaiting approval stays state "open": its changes are not on Main yet. */
+export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: { readonly id: string; readonly state: string } | null }
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }

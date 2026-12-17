@@ -13,6 +13,7 @@ import type { VersionEntry } from '../../contracts/building-model/branch-version
 import { BranchBanner, type BranchRebaseConflictBanner } from './BranchBanner'
 import { BranchPicker } from './BranchPicker'
 import { branchParent, isOpenBranch, useBranches, type BranchChannel } from './useBranches'
+import { useBranchProposals, type BranchProposal } from './useBranchProposals'
 
 const CloseBranchDialog = dynamic(() => import('./CloseBranchDialog').then((m) => m.CloseBranchDialog), { ssr: false })
 const MergeIntoBranchDialog = dynamic(() => import('./MergeIntoBranchDialog').then((m) => m.MergeIntoBranchDialog), { ssr: false })
@@ -47,6 +48,15 @@ export interface BranchHeaderProps {
   readonly mergeBlocked?: string | null
   /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
   readonly projectName?: string
+  /**
+   * The project whose merge proposals mark branches "Merge proposed, awaiting approval" (absent: no badges). It also
+   * keeps the branch list on screen while the page reconnects or moves to another branch of the same model.
+   */
+  readonly projectId?: string
+  /** Opens a branch's waiting merge proposal (Checklist › Merges). Absent: the badge shows without an action. */
+  readonly onReviewProposal?: (branch: BranchRef, proposal: BranchProposal) => void
+  /** Changes when this page proposed a merge, so the badges are read again. */
+  readonly proposalsRefreshKey?: number
   readonly railWidth?: number
   /** The open sheets and views, filling the rest of the band above the drawing. */
   readonly children?: ReactNode
@@ -68,9 +78,33 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, projectId, onReviewProposal, proposalsRefreshKey, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
-  const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected)
+  const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected, projectId)
+  const proposalsOn = state.status !== 'unavailable' && connected
+  const { proposals, reload: reloadProposals } = useBranchProposals(projectId, proposalsOn)
+  // Another page or agent can start, propose, merge or close a branch: read both again when the person looks.
+  const refresh = useCallback(() => {
+    reload()
+    reloadProposals()
+  }, [reload, reloadProposals])
+  useEffect(() => {
+    if (!proposalsOn) return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [proposalsOn, refresh])
+  const [seenRefreshKey, setSeenRefreshKey] = useState(proposalsRefreshKey)
+  if (proposalsRefreshKey !== seenRefreshKey) {
+    setSeenRefreshKey(proposalsRefreshKey)
+    reloadProposals()
+  }
   const [mergingFrom, setMergingFrom] = useState<BranchRef | null>(null)
   useEffect(() => {
     if (state.status === 'ready') onBranchesLoaded?.(state.branches)
@@ -80,6 +114,13 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
   const current = welcomed && state.status === 'ready' ? (state.branches.find((b) => b.branchId === welcomed.branchId) ?? welcomed) : welcomed
   const listed = state.status === 'ready' ? state.branches : []
   const parent = branchParent(current, listed)
+  const currentProposal = current && isOpenBranch(current) ? proposals.get(current.branchId) : undefined
+  // The session hears its own branch close or merge (branch_state): the list says so too.
+  const [seenState, setSeenState] = useState(current?.state)
+  if (current?.state !== seenState) {
+    setSeenState(current?.state)
+    if (seenState !== undefined) refresh()
+  }
   const [newOpen, setNewOpen] = useState(false)
   const [fromKey, setFromKey] = useState<string | undefined>(undefined)
   const [closing, setClosing] = useState<BranchRef | null>(null)
@@ -149,6 +190,11 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
                     <span className="whitespace-normal [overflow-wrap:anywhere]">Propose merge to {parent.name}{mergeBlocked && <span className="block text-xs">{mergeBlocked}</span>}</span>
                   </DropdownMenuItem>
                 )}
+                {currentProposal && onReviewProposal && current && (
+                  <DropdownMenuItem onSelect={() => onReviewProposal(current, currentProposal)} data-testid="branch-review-current-proposal">
+                    <GitPullRequest />Review the merge proposal
+                  </DropdownMenuItem>
+                )}
                 {canEdit && canMergeInto && (
                   <DropdownMenuItem onSelect={() => setMergingFrom(current)}>
                     <GitPullRequest />Merge into branch…
@@ -162,8 +208,13 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
               </>
             ) : null}
             state={state}
+            proposals={proposals}
+            {...(onReviewProposal ? { onReviewProposal } : {})}
+            onOpenChange={(isOpen) => {
+              if (isOpen) refresh()
+            }}
             onOpen={open}
-            onRetry={reload}
+            onRetry={refresh}
             cantStartReason={canEdit ? null : CANT_START_BRANCHES}
             onNewBranch={() => {
               setFromKey(undefined)
@@ -186,6 +237,8 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}
             onDismissConflict={() => setRebaseConflict(null)}
+            proposalWaiting={!!currentProposal}
+            {...(currentProposal && onReviewProposal ? { onReviewProposal: () => onReviewProposal(current, currentProposal) } : {})}
             {...(canEdit && canMergeInto ? { onMergeIntoBranch: () => setMergingFrom(current) } : {})}
           />
         </div>

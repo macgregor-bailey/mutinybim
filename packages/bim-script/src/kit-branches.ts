@@ -145,7 +145,11 @@ export const branches = {
     return workingSlice(ctx, "branches.current")?.branch ?? null;
   },
 
-  /** Returns all hosted branches known on this model slice (empty when on a server without branches or when none exist). */
+  /**
+   * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
+   * when none exist). `proposal` is a branch's merge proposal still waiting for approval (`null`: none; absent: the
+   * host can't tell). A branch awaiting approval stays `open`; its changes are not on Main yet.
+   */
   list(ctx: ScriptContext): readonly SliceBranchInfo[] {
     const known = workingSlice(ctx, "branches.list")?.branches;
     return known ? [...known] : [];

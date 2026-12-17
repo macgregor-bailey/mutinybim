@@ -6,8 +6,8 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.
+- [`branches.list`](#brancheslist): Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main).
 - [`branches.checkout`](#branchescheckout): Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## branches.current
 
-Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
+Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.
 
 ```ts
 current(ctx: ScriptContext): SliceBranchInfo | null
@@ -47,13 +47,15 @@ export default defineScript({
 
 ## branches.list
 
-Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell. A branch awaiting approval stays `state: "open"` and its changes are not on Main yet; it hasn't been lost or merged.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
 ```
 
-Topics: branch, branches, list branches, hosted branch
+Topics: branch, branches, list branches, hosted branch, merge proposal, awaiting approval, merged, closed
+
+Search phrases: merge proposed awaiting approval, pending merge proposal, did my branch merge, branch disappeared, lost branch, which branches wait for approval, branch proposal status
 
 <details><summary>Example script</summary>
 
@@ -64,7 +66,12 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    ctx.report("Hosted branches", branches.list(ctx));
+    const all = branches.list(ctx);
+    ctx.report("Hosted branches", {
+      awaitingApproval: all.filter((b) => b.proposal).map((b) => ({ name: b.name, proposal: b.proposal })),
+      open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),
+      ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),
+    });
   },
 });
 ```

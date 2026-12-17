@@ -79,6 +79,7 @@ import {
   resolveMergeIntoTargets,
   REBASE_ONTO_MAIN_NESTED_WORDS,
   type AgentBranchResult,
+  type BranchProposalsRead,
   validateBranchModelArgs,
   rebaseBranchSession,
   resolveBranchTarget,
@@ -868,6 +869,23 @@ function linkedSliceCoverage(input: ScriptInput) {
   };
 }
 
+/** A script that reads branches (`branches.list` / `branches.current`) also gets each branch's waiting merge proposal. */
+const BRANCH_READ_USAGE_RE = /\bbranches\s*\.\s*(?:list|current)\s*\(/;
+
+/**
+ * The host's merge proposals still waiting for approval, or undefined when it can't tell (no `proposals`, or the
+ * read failed): the slice then leaves `proposal` absent rather than claiming none.
+ */
+async function waitingProposals(helpers: ScriptToolHelpers, extra: unknown, projectId: string, session: AgentSession, branches: readonly BranchRef[]): Promise<BranchProposalsRead | undefined> {
+  try {
+    const actions = await (helpers.branches ?? fallbackBranchActions)(extra as never, projectId);
+    return actions.proposals ? await actions.proposals({ session, branches }) : undefined;
+  } catch (err) {
+    console.warn("[bim-mcp] reading merge proposals failed; branches.list(ctx) leaves proposal absent", err);
+    return undefined;
+  }
+}
+
 /** Read the identical allowed slice for a preview, re-run and a post-approval freshness check. */
 async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: { project_id: string; model_id?: string; branch?: string; level?: string; zone?: string; selection?: string[]; selection_context?: AssistantSelectionContext; seedRevision?: number; baseRevision?: number }, script: ResolvedScript): Promise<ScriptInput> {
   const pin = args.selection_context;
@@ -900,6 +918,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const branchesAvailable = typeof session.branchesAvailable === "function" && session.branchesAvailable();
     const branchRef = branchesAvailable ? (session.branch?.() ?? null) : null;
     const liveBranches = branchesAvailable ? await listSessionBranches(session) : [];
+    const branchProposals = branchesAvailable && BRANCH_READ_USAGE_RE.test(script.source) ? await waitingProposals(helpers, extra, args.project_id, session, liveBranches) : undefined;
     let linkedSources: readonly LinkedSurfaceSource[] | undefined;
     let hostLinkedSources: readonly LinkedSurfaceSource[] | undefined;
     let linkedNote: string | undefined;
@@ -940,7 +959,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       sliceModel(model, script.reads, pin?.element_ids ?? args.selection ?? [], features, library, {
         includePrivateNotes, arrivalLevelReaders,
         ...(undo ? { undo } : {}),
-        ...(branchesAvailable ? { branch: branchRef ? toSliceBranchInfo(liveBranches.find((b) => b.branchId === branchRef.branchId) ?? branchRef) : null, branches: liveBranches.map(toSliceBranchInfo) } : {}),
+        ...(branchesAvailable ? { branch: branchRef ? toSliceBranchInfo(liveBranches.find((b) => b.branchId === branchRef.branchId) ?? branchRef, branchProposals) : null, branches: liveBranches.map((b) => toSliceBranchInfo(b, branchProposals)) } : {}),
         ...(args.seedRevision !== undefined ? { seedRevision: args.seedRevision } : {}),
         ...(linkedSources ? { linkedSources } : {}),
       }), readSurfaces, script);

@@ -4121,17 +4121,18 @@ export default defineScript({
   },
   {
     name: "branches.current",
-    summary: "Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.",
+    summary: "Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.",
     signature: "current(ctx: ScriptContext): SliceBranchInfo | null",
     example: layout(`    ctx.report("Current branch", branches.current(ctx));`, "{}"),
     topics: ["branch", "branches", "current branch", "main", "hosted branch"],
   },
   {
     name: "branches.list",
-    summary: "Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.",
+    summary: "Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell. A branch awaiting approval stays `state: \"open\"` and its changes are not on Main yet; it hasn't been lost or merged.",
     signature: "list(ctx: ScriptContext): readonly SliceBranchInfo[]",
-    example: layout(`    ctx.report("Hosted branches", branches.list(ctx));`, "{}"),
-    topics: ["branch", "branches", "list branches", "hosted branch"],
+    example: layout(`    const all = branches.list(ctx);\n    ctx.report("Hosted branches", {\n      awaitingApproval: all.filter((b) => b.proposal).map((b) => ({ name: b.name, proposal: b.proposal })),\n      open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),\n      ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),\n    });`, "{}"),
+    searchPhrases: ["merge proposed awaiting approval", "pending merge proposal", "did my branch merge", "branch disappeared", "lost branch", "which branches wait for approval", "branch proposal status"],
+    topics: ["branch", "branches", "list branches", "hosted branch", "merge proposal", "awaiting approval", "merged", "closed"],
   },
   {
     name: "branches.create",
