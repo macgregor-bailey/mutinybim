@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  elementMarkText, lengthText, slabCutKinds, surfaceFaceKinds, surfaceFaceRow, unitSystemOf, wallHeadStations,
-  type BimElement, type UnitSystem, type Vec2, type Wall, type WallHeadStation,
+  elementMarkText, lengthText, organizationOf, phaseCoversOverlap, slabCutKinds, surfaceFaceKinds, surfaceFaceRow, unitSystemOf, wallHeadStations,
+  type BimElement, type UnitSystem, type Wall, type WallHeadStation,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import type { Aabb } from "../../geometry/convex";
@@ -9,20 +9,18 @@ import { pointInPolygon } from "../../index-state";
 import { convexHull2 } from "../../shapes";
 import { clip, feet } from "../format";
 import type { LintElementKind, RuleContext, RuleDef } from "../registry";
-import { finePositiveLength } from "./junction-measurements";
+import { finePositiveLength, ROUND_OFF_MM } from "./junction-measurements";
 
 export const WALL_TOP_STRUCTURE_GAP = "wall-top-structure-gap";
 
 const MM_PER_IN = 25.4;
-/** How far inside a wall face the beam test reads, so a beam edge flush with the face still counts. */
-const FACE_NUDGE_MM = 1;
 
 function reads(): readonly LintElementKind[] {
   const set = activePackSet();
   return set.memo("lint.wall-top-structure-gap.reads", () => {
     const faced = surfaceFaceKinds(set).filter((kind) => surfaceFaceRow(kind, set)?.role !== "ceiling");
     // Faced kinds supply the slabs and roofs over a wall; beams and tees hang between; cutters change slab material.
-    return [...new Set(["level", "beam", ...faced, ...slabCutKinds()])] as LintElementKind[];
+    return [...new Set(["level", "organization", "beam", ...faced, ...slabCutKinds()])] as LintElementKind[];
   });
 }
 
@@ -48,12 +46,7 @@ function structureWords(el: BimElement): string {
  * so a tee's flange over its trough counts and a diagonal beam's box does not.
  */
 function underMember(ctx: RuleContext, wall: Wall, station: WallHeadStation): boolean {
-  const length = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
-  const ux = (wall.end.x - wall.start.x) / length;
-  const uy = (wall.end.y - wall.start.y) / length;
-  const c = { x: wall.start.x + ux * station.stationMm, y: wall.start.y + uy * station.stationMm };
-  const side = Number.isFinite(wall.thickness) ? Math.max(0, wall.thickness / 2 - FACE_NUDGE_MM) : 0;
-  const across: Vec2[] = [c, { x: c.x - uy * side, y: c.y + ux * side }, { x: c.x + uy * side, y: c.y - ux * side }];
+  const across = station.probes;
   const low = station.wallTopMm;
   const high = station.structure.elevationMm;
   const box: Aabb = {
@@ -61,8 +54,11 @@ function underMember(ctx: RuleContext, wall: Wall, station: WallHeadStation): bo
     max: { x: Math.max(...across.map((p) => p.x)), y: Math.max(...across.map((p) => p.y)), z: high },
   };
   for (const body of ctx.bodiesNear(box)) {
-    const member = body.elementId !== null ? ctx.model.elements[body.elementId]?.kind === "beam" : body.linkedKind === "beam";
-    if (!member) continue;
+    if (body.elementId !== null) {
+      const beam = ctx.model.elements[body.elementId];
+      // A later or removed member cannot hide an earlier or later gap.
+      if (beam?.kind !== "beam" || !phaseCoversOverlap(organizationOf(ctx.model), beam, wall, station.structure.element)) continue;
+    } else if (body.linkedKind !== "beam") continue;
     for (const piece of body.pieces()) {
       let zMin = Infinity;
       let zMax = -Infinity;
@@ -107,7 +103,7 @@ export const wallTopStructureGapRule: RuleDef = {
     if (!(maxMm > minMm)) return;
     let worst: WallHeadStation | null = null;
     for (const station of wallHeadStations(ctx.model, wall)) {
-      if (!station.structureFlat || station.gapMm <= minMm || station.gapMm > maxMm) continue;
+      if (!station.structureFlat || station.gapMm <= minMm + ROUND_OFF_MM || station.gapMm > maxMm + ROUND_OFF_MM) continue;
       if (worst && station.gapMm <= worst.gapMm) continue;
       if (underMember(ctx, wall, station)) continue;
       worst = station;

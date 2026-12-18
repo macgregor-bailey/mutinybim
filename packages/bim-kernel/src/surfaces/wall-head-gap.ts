@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { organizationOf, phasesCoexist } from "../organization/model";
 import { wallBodyProfile } from "../placement/surface-bind";
 import type { BimElement, ModelState, Vec2, Wall, WallBodyPoint } from "../types";
 import { elementLevel, surfaceFaceRow } from "./faces";
@@ -20,6 +21,8 @@ export interface WallHeadStation {
   readonly stationMm: number;
   /** Where it was read in plan: on the wall axis, or just inside a face when only that side is under the structure. */
   readonly point: Vec2;
+  /** Axis and inside-face points used to check the same cross section for intervening members. */
+  readonly probes: readonly Vec2[];
   readonly wallTopMm: number;
   /** The lowest slab, roof or deck underside over the point that doesn't hold up the wall's base. */
   readonly structure: StructureAbove;
@@ -90,7 +93,7 @@ function profileAt(profile: readonly WallBodyPoint[], s: number): { readonly bas
  * wall with no level or no length, and stations with nothing over them, under
  * a slab opening, or under a slab whose material a registered cutter may change.
  */
-export function wallHeadStations(model: Pick<ModelState, "elements">, wall: Wall): readonly WallHeadStation[] {
+export function wallHeadStations(model: Pick<ModelState, "elements" | "connections">, wall: Wall): readonly WallHeadStation[] {
   const placement = wall.placement?.kind === "line" ? wall.placement : null;
   if (placement?.topSurface !== undefined) return [];
   const elements = model.elements;
@@ -105,6 +108,8 @@ export function wallHeadStations(model: Pick<ModelState, "elements">, wall: Wall
   const uy = dy / length;
   const side = Number.isFinite(wall.thickness) ? Math.max(0, wall.thickness / 2 - FACE_NUDGE_MM) : 0;
   const count = Math.min(MAX_STATIONS, Math.max(1, Math.ceil(length / STATION_SPACING_MM)));
+  const org = organizationOf(model);
+  const coexists = (face: BimElement) => phasesCoexist(org, wall, face);
   const out: WallHeadStation[] = [];
   for (let i = 0; i < count; i++) {
     const stationMm = ((i + 0.5) * length) / count;
@@ -113,14 +118,20 @@ export function wallHeadStations(model: Pick<ModelState, "elements">, wall: Wall
     const probeMm = levelMm + baseMm;
     // The axis first; a slab edge along the wall can leave only one face under it.
     const probes = side > 0 ? [centre, { x: centre.x - uy * side, y: centre.y + ux * side }, { x: centre.x + uy * side, y: centre.y - ux * side }] : [centre];
-    for (const point of probes) {
-      const structure = structureAboveAt(model, point, probeMm);
-      if (!structure) continue;
-      if (structure.element.kind === "slab" && slabMaterialProblem(elements, structure.element) !== null) break;
-      const wallTopMm = levelMm + topMm;
-      out.push({ stationMm, point, wallTopMm, structure, structureFlat: structureUndersideFlat(elements, structure.element), gapMm: structure.elevationMm - wallTopMm });
-      break;
+    // The axis may look through an opening at a higher storey. Prefer the
+    // closest underside across the width, keeping the axis on equal heights.
+    let structure: StructureAbove | null = null;
+    let point = centre;
+    for (const p of probes) {
+      const candidate = structureAboveAt(model, p, probeMm, coexists);
+      if (candidate && (!structure || candidate.elevationMm < structure.elevationMm)) {
+        structure = candidate;
+        point = p;
+      }
     }
+    if (!structure || (structure.element.kind === "slab" && slabMaterialProblem(elements, structure.element) !== null)) continue;
+    const wallTopMm = levelMm + topMm;
+    out.push({ stationMm, point, probes, wallTopMm, structure, structureFlat: structureUndersideFlat(elements, structure.element), gapMm: structure.elevationMm - wallTopMm });
   }
   return out;
 }

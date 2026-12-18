@@ -302,10 +302,18 @@ export interface StructureAbove {
  * decks that don't hold up what stands at `probeMm` (outside slab openings):
  * the face a top bound to `structure` runs to (`placement/surface-bind.ts`),
  * and `surfacesAt`'s `structureAbove` when no linked model is read.
+ * Filter candidate faces before choosing the lowest, so an excluded surface
+ * cannot hide another one over the same point.
  */
-export function structureAboveAt(model: Pick<ModelState, "elements">, point: Vec2, probeMm: number): StructureAbove | null {
+export function structureAboveAt(
+  model: Pick<ModelState, "elements">,
+  point: Vec2,
+  probeMm: number,
+  include?: (element: BimElement) => boolean,
+): StructureAbove | null {
   let best: StructureAbove | null = null;
   for (const { f, face } of nativeFacesAt(model, point)) {
+    if (include && !include(f.el)) continue;
     if (faceHoldsUp(f.row.role, face, probeMm, STAND_TOLERANCE_MM)) continue;
     if (!best || face.underside < best.elevationMm) best = { elevationMm: face.underside, source: faceOrigin(f), element: f.el, role: f.row.role };
   }

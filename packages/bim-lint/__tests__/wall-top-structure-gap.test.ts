@@ -65,6 +65,14 @@ describe("an unbound wall top short of the structure over it", () => {
     expect(check(fixture().head, { min_gap_in: 3 })).toEqual([]);
   });
 
+  it("keeps an exact two-inch gap outside the minimum and inside the maximum", () => {
+    const m = fixture();
+    expect(check(m.head, { min_gap_in: 2 })).toEqual([]);
+    expect(check(m.head, { min_gap_in: 1.999 })).toHaveLength(1);
+    expect(check(m.head, { max_gap_in: 2 })).toHaveLength(1);
+    expect(check(m.head, { max_gap_in: 1.999 })).toEqual([]);
+  });
+
   it("leaves a deliberate low wall alone, up to the maximum gap", () => {
     const low = fixture({ topOffsetIn: -44 }).head; // 36 in. under the slab
     expect(check(low)).toEqual([]);
@@ -142,5 +150,59 @@ describe("an unbound wall top short of the structure over it", () => {
     expect(at.ok && at.structureAbove?.elevationMm).toBe(station!.structure.elevationMm);
     expect(structureAboveAt(m.head, station!.point, 0)?.element.id).toBe("slab");
     expect(station!.gapMm).toBeCloseTo(2 * IN, 6);
+  });
+});
+
+describe("wall head measurements follow the structure and its phases", () => {
+  it("ignores a demolished slab and can see a replacement above it", () => {
+    const m = fixture();
+    m.ok({ type: "set_element_phases", ids: ["slab"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    expect(check(m.head)).toEqual([]);
+    m.ok({ type: "create_element", kind: "architecture.roof", elementId: "replacement", levelId: "L2",
+      placement: { kind: "area", outline: PLATE }, size: { thicknessMm: 10 * IN }, values: { "architecture.roof_form": "flat" } });
+    expect(check(m.head).map((f) => f.elementIds)).toEqual([["replacement", "wall"]]);
+  });
+
+  it("a temporary wall still meets its own phase, but cannot meet a later slab", () => {
+    const m = fixture();
+    m.ok({ type: "create_phase", phaseId: "later", name: "Later" });
+    m.ok({ type: "set_element_phases", ids: ["wall"], phaseCreated: "phase-new", phaseDemolished: "phase-new" });
+    expect(check(m.head)).toHaveLength(1);
+    m.ok({ type: "set_element_phases", ids: ["slab"], phaseCreated: "later" });
+    expect(check(m.head)).toEqual([]);
+  });
+
+  it("a removed or future beam cannot cover the wall head for its whole service interval", () => {
+    const m = fixture();
+    m.ok({ type: "create_phase", phaseId: "later", name: "Later" });
+    m.ok({ type: "create_element", kind: "beam", elementId: "beam", levelId: "L2", placement: LINE, size: { widthMm: 12 * IN, depthMm: 9 * IN } });
+    expect(check(m.head)).toEqual([]);
+    m.ok({ type: "set_element_phases", ids: ["beam"], phaseCreated: "later" });
+    expect(check(m.head)).toHaveLength(1);
+    m.ok({ type: "set_element_phases", ids: ["beam"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    expect(check(m.head)).toHaveLength(1);
+  });
+
+  it("reads the near slab edge even if a higher floor spans the shaft over the axis", () => {
+    const m = fixture({ holes: [box(-FT, -2 * FT, 21 * FT, IN).reverse()] });
+    m.ok({ type: "create_level", levelId: "L3", name: "Level 3", elevationMm: 2 * STOREY });
+    m.ok({ type: "create_element", kind: "slab", elementId: "high", levelId: "L3",
+      placement: { kind: "area", outline: PLATE }, size: { thicknessMm: 8 * IN } });
+    const [hit] = check(m.head);
+    expect(hit?.elementIds).toEqual(["slab", "wall"]);
+    expect(hit?.at.y_ft).toBeGreaterThan(1 / 12);
+  });
+
+  it("adds a fixed wall's raised base to its height above a nonzero level", () => {
+    const m = twoLevels("raised-wall");
+    m.ok({ type: "update_level", levelId: "L1", elevationMm: 900 });
+    m.ok({ type: "create_element", kind: "slab", elementId: "slab", levelId: "L2", placement: { kind: "area", outline: PLATE }, size: { thicknessMm: 200 } });
+    m.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1", placement: LINE,
+      size: { thicknessMm: 125, heightMm: 2700 } });
+    m.ok({ type: "set_element_placement", elementId: "wall",
+      placement: { ...LINE, levelId: "L1", startOffsetMm: 150, endOffsetMm: 150, lateral: "center", vertical: "bottom" } });
+    const [hit] = check(m.head, undefined, "metric");
+    expect(hit?.message).toContain("50 mm");
+    expect(hit!.at.z_ft * FT).toBeCloseTo(3750, 1);
   });
 });
