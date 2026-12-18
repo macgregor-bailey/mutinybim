@@ -1649,7 +1649,7 @@ export interface MergeProposalChecks {
   readonly checks: { readonly clash: MergeCheckSummary; readonly validation: MergeCheckSummary; readonly sheet: MergeCheckSummary };
   readonly top: readonly MergeCheckFinding[]; readonly blocking: false; readonly words: string;
 }
-/** A branch's open merge proposal into Main, with the automated checks run when it was proposed. */
+/** A branch's open merge proposal into its parent, with the automated checks run when it was proposed. */
 export interface SliceBranchProposal {
   readonly id: string; readonly state: string; readonly summary?: string;
   readonly proposedBy?: string; readonly proposedAt?: string; readonly branchHead?: number; readonly mainHead?: number;
