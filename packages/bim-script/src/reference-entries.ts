@@ -4215,7 +4215,7 @@ export default defineScript({
   },
   {
     name: "branches.create",
-    summary: "Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `\"main\"`; absent, it starts from the current branch (Main when on Main). The new branch records its parent and `baseRevision` on it. Optionally `fromRevision`. Run in its own script without model edits.",
+    summary: "Requests creating a new hosted branch. It never moves the connection's current branch (other agents may share the connection): the result names the new branch, and you work on it by passing `branch` (its id or exact name) to `bim_run_script`, or by `branches.checkout`. `from` starts it from another branch (id or exact name) or `\"main\"`; absent, it starts from the current branch (Main when on Main). The new branch records its parent and `baseRevision` on it. Optionally `fromRevision`. Run in its own script without model edits.",
     signature: "create(ctx: ScriptContext, spec: BranchCreateSpec): void",
     example: layout(`    branches.create(ctx, { name: "Plumbing", from: "Unified construction set" });\n    ctx.label("Start a Plumbing branch from the unified construction set");`, "{}"),
     searchPhrases: ["branch from a branch", "fork a branch from another branch", "child branch", "start branch from branch", "sub branch"],
@@ -4223,7 +4223,7 @@ export default defineScript({
   },
   {
     name: "branches.checkout",
-    summary: 'Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main. Run in its own script without model edits.',
+    summary: 'Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main. Later calls that name no `branch` read and preview there, for every agent sharing the connection; an apply still lands only on the line its preview ran on (`apply_with.args` names it, the saved answer\'s `landed_on` confirms it). Prefer passing `branch` when several agents share one connection. Run in its own script without model edits.',
     signature: "checkout(ctx: ScriptContext, spec: BranchCheckoutSpec): void",
     example: layout(`    branches.checkout(ctx, { target: "main" });\n    ctx.label("Switch active branch to Main");`, "{}"),
     topics: ["branch", "branches", "checkout", "switch branch", "main", "hosted branch"],
@@ -5433,8 +5433,8 @@ const authoredRecipes = defineRecipes([
     steps: [
       "Inspect the active branch and existing hosted branches with `bim_model_summary` or inside a script via `branches.current(ctx)` and `branches.list(ctx)`.",
       "Create a branch in its own script with `branches.create(ctx, { name })` (optionally `fromRevision`), preview with `bim_run_script`, and land with `bim_apply_output`. Never mix branch actions with model edits in the same script.",
-      "Run subsequent read and edit scripts on the new branch (automatically active for the thread, or target any branch explicitly with the optional `branch` parameter on core MCP tools).",
-      "Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `\"main\"`), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.",
+      "Run subsequent read and edit scripts on the new branch by passing its id or exact name as the optional `branch` parameter on core MCP tools. Creating a branch never moves the connection: other agents sharing it stay where they were. Land each preview with its `apply_with.args` unchanged; the saved answer's `landed_on` names the branch it landed on, and an apply whose line differs from its preview's is refused.",
+      "Switch the connection's current branch with `branches.checkout(ctx, { target })` (branch id, exact name, or `\"main\"`; every agent on the connection then reads there when it names no branch), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.",
       "For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. A person approves every merge; mergeInto never targets Main, which only changes through `branches.proposeMerge`.",
       "When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).",
       "To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.",

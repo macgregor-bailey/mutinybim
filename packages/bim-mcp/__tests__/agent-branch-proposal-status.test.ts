@@ -126,6 +126,7 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     const westId = (west.branch as { id: string }).id;
     const east = await apply(script('branches.create(ctx, { name: "East hall", from: "main" });'));
     const eastId = (east.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "East hall" });'));
 
     // A standalone server knows only the proposals made through it: before one, it claims none either way.
     const before = await list({ branch: westId });
@@ -144,7 +145,7 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     // Read from a fresh run on the branch and from another branch: it is still there, open, and says it waits.
     const onBranch = await list({ branch: westId });
     expect(onBranch.current).toMatchObject({ id: westId, state: "open", proposal: { id: proposalId, state: "open" } });
-    // This session is on the branch it started last (East hall); its list still carries West's proposal.
+    // This session is on the branch it checked out (East hall); its list still carries West's proposal.
     const onEast = await list();
     expect(onEast.current).toMatchObject({ id: eastId, state: "open" });
     expect(onEast.current).not.toHaveProperty("proposal");
