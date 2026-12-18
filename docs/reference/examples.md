@@ -11168,7 +11168,7 @@ export default defineScript({
 });
 ```
 
-## Walls that stop short of the slab or roof over them
+## Walls whose top stops short of the slab or roof over them
 
 Ties three partitions to Level 2, 10 in. under it: reports the 2 in. slot under an 8 in. slab and the 10 in. slot under a flat roof, leaves the wall under a double tee alone, then attaches both tops to the structure above.
 
