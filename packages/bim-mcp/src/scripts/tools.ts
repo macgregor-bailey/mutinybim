@@ -204,6 +204,14 @@ function pinnedOutputHash(hash: string, context: AssistantSelectionContext | und
   return `sha256:${createHash("sha256").update(canonicalJson({ outputHash: hash, selectionContext: context })).digest("hex")}`;
 }
 
+// Identical edits can be previewed on two copies at the same revision.
+// Bind the routed branch even if the caller resends the source with no kept
+// preview. Main keeps its original hash. Selection evidence already pins a line.
+function scriptPreviewHash(hash: string, context: AssistantSelectionContext | undefined, modelId: string): string {
+  if (context || !parseBranchModelId(modelId)) return pinnedOutputHash(hash, context);
+  return hashApprovalPreview({ outputHash: hash, modelId });
+}
+
 type ScriptArg = z.infer<typeof scriptArg>;
 
 interface ResolvedScript {
@@ -3148,7 +3156,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         } : {};
         const hasAnalysisWriteback = analysisRequests.some((r) => r.writeback === true);
         const effectiveSelection = pin?.element_ids ?? args.selection;
-        const boundHash = pinnedOutputHash(got.hash, pin);
+        // Library part types use their unmodified output hash for provenance.
+        const boundHash = got.output.kind === "part_types" ? got.hash : scriptPreviewHash(got.hash, pin, run.head.modelId);
         // A branch name or a thread bookmark can change between preview and approval,
         // even when both models have the same revision. Pin both the kept preview
         // and the generated call to the copy the export manifest names.
@@ -3428,7 +3437,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     },
     async (args, extra) => {
       // The line the apply ran on, so a saved answer says where it landed (`landed_on`).
-      let ranOn: RunOnModel | undefined;
+      let ranOn: LandingLine | undefined;
       return withLandedOn(await (async (): Promise<ToolResult> => {
       const unattempted = args.action_receipt_id ? { action_receipt: { id: args.action_receipt_id, status: "unattempted", actual: { model: "unattempted", file_writes: [] } } } : {};
       let sendingReviewedAction = false;
@@ -3627,6 +3636,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           );
           if (branchResult.status === "refused") {
             return json({ status: "refused", kind: "branch_action", action: branchAction.action, message: branchResult.message, nothing_changed: true });
+          }
+          // A branch action can write to a different copy from the one it ran on.
+          const destination = branchResult.status === "merge_into" ? branchResult.result.target :
+            branchResult.status === "proposed" ? undefined : branchResult.branch;
+          if (destination !== undefined) {
+            const main = parseBranchModelId(run.head.modelId)?.baseModelId ?? run.head.modelId;
+            ranOn = { head: { modelId: destination?.modelId ?? main }, branchRef: destination };
           }
           if (branchResult.status === "merge_into") {
             const r = branchResult.result;
@@ -4446,12 +4462,14 @@ function applyLineProblem(args: { readonly project_id: string; readonly model_id
   if (unnamed) return unnamed;
   const lines = kept ? previewLinesOf(kept, args.project_id, outputHash) : null;
   if (!lines || lines.includes(run.head.modelId)) return null;
-  return `This output was previewed on ${lines.map((l) => lineWords(l, run.branchRef)).join(" and ")}, but this apply would land on ${lineWords(run.head.modelId, run.branchRef)}. Nothing changed. ` +
+  return `This output was previewed on another branch, but this apply would land on ${lineWords(run.head.modelId, run.branchRef)}. Nothing changed. ` +
     "A preview lands only on the line it ran on: use its apply_with.args unchanged, or preview again on the branch you want.";
 }
 
+type LandingLine = { readonly head: { readonly modelId: string }; readonly branchRef?: BranchRef | null };
+
 /** A saved answer with the line it landed on: `{ model_id, branch: "main" | { id, name } }`. Other answers unchanged. */
-function withLandedOn(result: ToolResult, ran: { readonly head: { readonly modelId: string }; readonly branchRef?: BranchRef | null } | undefined): ToolResult {
+function withLandedOn(result: ToolResult, ran: LandingLine | undefined): ToolResult {
   const first = result.content[0];
   if (!ran || result.isError || !first || first.type !== "text" || !first.text.trimStart().startsWith("{")) return result;
   let body: Record<string, unknown>;
@@ -4587,7 +4605,7 @@ function mismatch(args: { output_hash: string; label: string; steps: number; cha
     };
   }
   const advanced = run.slice.revision > args.base_revision;
-  if (pinnedOutputHash(got.hash, args.selection_context) !== args.output_hash) {
+  if (scriptPreviewHash(got.hash, args.selection_context, run.head.modelId) !== args.output_hash) {
     return {
       status: "stale_preview",
       message: advanced

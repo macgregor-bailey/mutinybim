@@ -655,14 +655,12 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
         }
         // Creating a branch never moves the connection's current branch: every agent sharing this
         // connection keeps its target. The caller opts in with `branch` or an explicit checkout.
-        const current = session.branch();
-        const here = current ? `branch "${current.name}" (${current.branchId})` : "Main";
         return {
           status: "started",
           branch: reply.branch,
           thread: store ? "not_switched" : "no_thread",
           message: `Created branch "${reply.branch.name}" (${reply.branch.branchId}) from ${reply.branch.parentBranchId ? `branch ${reply.branch.parentBranchId}` : "Main"} Rev ${reply.branch.baseRevision}.` +
-            ` This connection still works on ${here}. To work on the new branch, pass branch: "${reply.branch.branchId}" (or model_id "${baseModelIdOf(session)}~${reply.branch.branchId}"), or check it out with branches.checkout.`,
+            ` This connection's active branch has not changed. To work on the new branch, pass branch: "${reply.branch.branchId}" (or model_id "${baseModelIdOf(session)}~${reply.branch.branchId}"), or check it out with branches.checkout.`,
         };
       },
 

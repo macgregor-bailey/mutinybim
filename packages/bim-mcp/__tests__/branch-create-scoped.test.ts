@@ -83,7 +83,7 @@ describe("callers sharing one MCP connection keep their own branch target", () =
     const created = await helper("bim_apply_output", (await preview(helper, script('branches.create(ctx, { name: "Helper scratch" });'))).args);
     expect(created).toMatchObject({ status: "saved", branch_result: "started", thread: "not_switched" });
     expect(created).not.toHaveProperty("routing_note");
-    expect(String(created.message)).toContain("still works on Main");
+    expect(String(created.message)).toContain("active branch has not changed");
     const helperLine = `${model_id}~${(created.branch as { id: string }).id}`;
 
     // The lead's next preview, with no branch argument, still reads Main.
@@ -139,6 +139,13 @@ describe("callers sharing one MCP connection keep their own branch target", () =
     expect((await models.head(model_id))!.elements["lvl-before-checkout"]).toBeDefined();
     expect((await models.head(helperLine))!.elements["lvl-before-checkout"]).toBeUndefined();
 
+    // An explicit route can differ from the connection's current checkout.
+    const onMain = await preview(lead, script('branches.create(ctx, { name: "Scratch from Main", from: "main" });'), { branch: "main" });
+    const created = await lead("bim_apply_output", onMain.args);
+    expect(created).toMatchObject({ status: "saved", branch_result: "started", thread: "not_switched" });
+    expect(String(created.message)).toContain("active branch has not changed");
+    expect((await preview(helper, source)).args).toMatchObject({ model_id: helperLine });
+
     expect(await helper("bim_apply_output", (await preview(helper, script('branches.checkout(ctx, { target: "main" });'))).args)).toMatchObject({ status: "saved", branch_result: "checked_out" });
   }, 240_000);
 
@@ -167,6 +174,14 @@ describe("callers sharing one MCP connection keep their own branch target", () =
     }
     expect((await models.head(onY))!.revision).toBe(yRevision);
     expect((await models.head(onY))!.elements["lvl-x"]).toBeUndefined();
+
+    // Once the same output has also been previewed on Y, its hash must still
+    // distinguish the two reviews if the caller sends the full script again.
+    const alternate = await preview(call, source, { branch: "Option Y" });
+    const misrouted = await call("bim_apply_output", inline(pending.args, source, { model_id: onY }));
+    expect(misrouted).toMatchObject({ nothing_changed: true });
+    expect(alternate.args.output_hash).not.toBe(pending.args.output_hash);
+    expect((await models.head(onY))!.revision).toBe(yRevision);
 
     expect(await call("bim_apply_output", pending.args)).toMatchObject({ status: "saved", landed_on: { model_id: onX, branch: { name: "Option X" } } });
     expect((await models.head(onX))!.elements["lvl-x"]).toBeDefined();
