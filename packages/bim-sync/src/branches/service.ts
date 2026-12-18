@@ -540,7 +540,10 @@ export class BranchService {
     };
   }
 
-  /** Copies whose parent is the first copy, that the caller can read, in their branch form (`branch_list` for every page). */
+  /**
+   * Copies the caller can read, in their branch form (`branch_list` for every page): copies of the first copy
+   * and copies of copies (a branch started from a branch, #1339), each with its parent branch.
+   */
   private async readableBranches(store: LineageStore, lineage: PrincipalLineage): Promise<BranchRef[]> {
     const rows = await store.rows(this.baseModelId);
     const byId = new Map(rows.map((r) => [r.lineage.id, r]));
@@ -548,7 +551,7 @@ export class BranchService {
     const out: { ref: BranchRef; at: string }[] = [];
     for (const row of rows) {
       const parent = row.lineage.parent ? byId.get(row.lineage.parent.lineageId) : undefined;
-      const ref = lineageAsBranchRef(this.baseModelId, row.lineage, parent?.lineage);
+      const ref = lineageAsBranchRef(this.baseModelId, row.lineage, parent?.lineage, { nested: true });
       if (!ref) continue;
       const chain = lineageChain(lookup, row.lineage.id).flatMap((l) => byId.get(l.lineage.id) ?? []);
       if (!rightsOn(lineage.rightsOf(chain), row.lineage.id).has("read")) continue;

@@ -112,10 +112,16 @@ export function lineageRequestRefusal(server: Protocol | undefined, msg: Lineage
  * A lineage as a round 8b branch, for a peer that doesn't read lineages: only
  * a copy whose parent is a first lineage has a faithful branch form (its base
  * revision is that lineage's). A copy of a copy has none; it is not listed.
+ *
+ * `nested`: for a reader that knows branches of branches (#1339, `parentBranchId`), a copy of a copy is a
+ * branch too, with its parent branch and its base revision on that parent.
  */
-export function lineageAsBranchRef(baseModelId: string, lineage: Lineage, parent: Lineage | undefined): BranchRef | null {
-  if (!lineage.parent || !parent || parent.id !== lineage.parent.lineageId || parent.parent !== null) return null;
+export function lineageAsBranchRef(baseModelId: string, lineage: Lineage, parent: Lineage | undefined, options: { readonly nested?: boolean } = {}): BranchRef | null {
+  if (!lineage.parent || !parent || parent.id !== lineage.parent.lineageId) return null;
+  const nested = parent.parent !== null;
+  if (nested && !options.nested) return null;
   return {
+    ...(nested ? { parentBranchId: parent.id } : {}),
     branchId: lineage.id,
     modelId: branchModelId(baseModelId, lineage.id),
     baseModelId,
