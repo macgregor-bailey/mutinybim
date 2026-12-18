@@ -178,6 +178,7 @@ import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseDoubleTeeTroughs } from "./showcase-double-tee-trough";
+import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
 import { showcaseSightlines } from "./showcase-sightlines";
@@ -7542,6 +7543,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePrecastBearing());
   // S-603: jet fans in double tee troughs, clash-tested by the tees' section.
   m = runCmds(m, showcaseDoubleTeeTroughs());
+  // A-202: partitions whose tops stop short of the slab or flat roof over them (wall-top-structure-gap).
+  m = runCmds(m, showcaseWallHeadGap());
   m = runCmds(m, showcaseBuildingCodeGarage());
   m = runCmds(m, showcaseBuildingCodeSheet(m));
   // G-908: a schematic development pro forma worked from a two-building massing (cost.proForma).
