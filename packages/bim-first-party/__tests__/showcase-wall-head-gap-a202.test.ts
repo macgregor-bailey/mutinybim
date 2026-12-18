@@ -43,8 +43,11 @@ describe("Showcase A-202: partition heads under the structure above", () => {
       expect(f.message).toMatch(new RegExp(`^Wall ${mark} stops 0'-${gapIn}" short of the underside of (slab S-1|roof R-1) over it`));
       expect(f.message).toContain("Attach its top to the structure above.");
     }
-    // The rest of the Showcase has no wall short of the structure over it.
-    expect(found.filter((f) => f.rule === "wall-top-structure-gap" && !f.elementIds.some((id) => strip.has(id)))).toEqual([]);
+    // The rest of the Showcase has one wall short of the structure over it: A-1077's partition left as drawn, 2 in.
+    // under its 8 in. slab on purpose (building.setWallTop raises the other two to the slab, and they are clear).
+    const elsewhere = found.filter((f) => f.rule === "wall-top-structure-gap" && !f.elementIds.some((id) => strip.has(id)));
+    expect(elsewhere.map((f) => [f.elementIds, f.severity])).toEqual([[["showcase-heads-as-drawn", "showcase-heads-slab-l2"], "warning"]]);
+    expect(elsewhere[0]!.message).toMatch(/^Wall showcase-heads-as-drawn stops 0'-2" short of the underside of slab showcase-heads-slab-l2 over it/);
   });
 
   it("keeps P-4 out because it is under the tee, not because its slot is out of range", () => {
