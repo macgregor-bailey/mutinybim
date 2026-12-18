@@ -57,8 +57,20 @@ describe("project assemblies in the EnergyPlus compile", () => {
     const compiled = withModelStatePacks(model, () => compileModelToEpJson(model));
     expect(validateEpJsonDocument(compiled.epJson).errors).toEqual([]);
     const doc = compiled.epJson as Record<string, Record<string, Record<string, unknown>>>;
-    const construction = doc.Construction?.["Const_LayerSet_project.ci_wall_test"];
-    expect(construction).toBeDefined();
+    // The Showcase wall type also specifies R 4.18. Keep the three real layers
+    // and verify the residual required to reach that authored value.
+    const wall = [...compiled.surfaceThermalAssemblies.values()].find((a) => a.layerSetId === "project.ci_wall_test");
+    expect(wall?.authoredTarget).toBe(true);
+    expect(wall?.materialRSiM2KPerW).toBeCloseTo(4.18, 3);
+    expect(wall?.layers.map((l) => l.materialId)).toEqual(["project.stucco_test", "project.xps_test", "architecture.cmu_concrete", undefined]);
+    const construction = doc.Construction?.[wall!.constructionName];
+    expect(construction).toEqual({
+      outside_layer: wall!.layers[0]!.epMaterialName,
+      layer_2: wall!.layers[1]!.epMaterialName,
+      layer_3: wall!.layers[2]!.epMaterialName,
+      layer_4: wall!.layers[3]!.epMaterialName,
+    });
+    expect(doc["Material:NoMass"]?.[String(construction?.layer_4)]?.thermal_resistance).toBeCloseTo(2.157, 3);
     const materials = Object.entries(doc.Material ?? {});
     const stucco = materials.find(([name]) => name.includes("project.stucco_test"))?.[1];
     const xps = materials.find(([name]) => name.includes("project.xps_test"))?.[1];
@@ -67,7 +79,7 @@ describe("project assemblies in the EnergyPlus compile", () => {
     expect(xps).toMatchObject({ conductivity: 0.0288, density: 30, specific_heat: 1500, thermal_absorptance: 0.99999, solar_absorptance: 0.7, visible_absorptance: 0.7 });
     // The same model without the layer set compiles no such construction.
     const plain = withModelStatePacks(base, () => compileModelToEpJson(base));
-    expect((plain.epJson as Record<string, Record<string, unknown>>).Construction?.["Const_LayerSet_project.ci_wall_test"]).toBeUndefined();
+    expect([...plain.surfaceThermalAssemblies.values()].some((a) => a.layerSetId === "project.ci_wall_test")).toBe(false);
   });
 
   it.each([

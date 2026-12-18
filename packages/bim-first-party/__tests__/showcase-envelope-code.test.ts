@@ -5,12 +5,20 @@
  * Group R building in climate zone 1A (an alternate; the site stays 4A),
  * worked at seed time by mech.building_envelope_summary.
  */
+import { sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { ENVELOPE_CODE_NOTE, ENVELOPE_CODE_SHEET, showcaseEnvelopeCode } from "../src/seed/showcase-envelope-code";
 
 const model = createShowcaseDemoModel();
 
 describe("Showcase M-304: IECC 2021 envelope code check", () => {
+  it.each(["imperial", "metric"] as const)("keeps both envelope studies readable after a switch to %s", (unitSystem) => {
+    const shown = { ...model, settings: { ...model.settings, unitSystem } };
+    for (const sheet of [ENVELOPE_CODE_SHEET, "sheet-m303", "sheet-m301"]) {
+      expect(sheetProof(shown, sheet, { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
+    }
+  });
+
   it("places the sheet and a note whose rows are the calc's IECC 2021 CZ 1A Group R verdicts", () => {
     const sheet = model.elements[ENVELOPE_CODE_SHEET];
     expect(sheet).toMatchObject({ kind: "sheet", number: "M-304" });

@@ -126,7 +126,9 @@ export interface ResolvedSurfaceThermalAssembly {
   readonly layerSetMissing?: readonly AssemblyMissingLayer[];
   /** Why the declared layer set could not be used, in words. */
   readonly layerSetIssue?: string;
-  /** True when an authored R/U-value that disagrees with the layer set set the U-value (a residual no-mass layer was added to the set's layers). */
+  /** Inclusive, one-based range replaced by an equivalent resistance in a reduced construction. */
+  readonly reducedLayers?: { readonly first: number; readonly last: number };
+  /** An authored R/U value determined the result instead of the declared layer set. */
   readonly authoredTarget?: true;
 }
 
@@ -389,7 +391,8 @@ function buildEpMaterialLayer(
     epMaterialName,
     materialId: matId,
     thicknessM,
-    rSiM2KPerW: roundN(rSi, 4),
+    // Keep t/k at wire precision until all layers are summed.
+    rSiM2KPerW: rSi,
     heatCapacityJPerM2K: roundN(heatCapacity, 1),
     epObject: {
       roughness: props.roughness,
@@ -481,14 +484,11 @@ export function resolveSurfaceThermalAssembly(
       const fallback = targetMaterialRSi !== null ? "the authored R/U-value is used without its layers' mass" : "the category default construction is used, no resistance is made up for it";
       warnings.push(`Thermal: ${issue}; ${fallback}.`);
       const base = targetMaterialRSi !== null ? noMassAssembly(targetMaterialRSi, warnings) : defaultAssembly(surface.category, warnings);
-      return { ...base, layerSetId: setId, layerSetMissing: missing, layerSetIssue: issue };
+      return { ...base, layerSetId: setId, layerSetMissing: missing, layerSetIssue: issue, ...(targetMaterialRSi !== null ? { authoredTarget: true } : {}) };
     }
 
     const layersR = layered.layers.reduce((sum, l) => sum + l.rSiM2KPerW, 0);
     warnings.push(...layered.warnings);
-    if (layered.layers.length > 10) {
-      warnings.push(`Thermal: layer set ${setId} has ${layered.layers.length} layers; EnergyPlus takes 10, so only the outer 10 are emitted and the reported U-value is the full set's.`);
-    }
     const agrees = targetMaterialRSi === null || Math.abs(targetMaterialRSi + R_AIR_FILMS_SI - (layersR + R_AIR_FILMS_SI)) <= 0.05 * (layersR + R_AIR_FILMS_SI);
     if (agrees) {
       return layeredAssembly(sanitizeEpName(`Const_LayerSet_${set.id}`), layered.layers, warnings, setId);
@@ -499,12 +499,12 @@ export function resolveSurfaceThermalAssembly(
     if (target > layersR) {
       const residual = roundN(target - layersR, 3);
       const tag = String(residual).replace(".", "_");
-      warnings.push(`Thermal: authored U ${targetU} W/m²·K is lower than layer set ${setId} (U ${layersU} W/m²·K); the authored value wins and a residual Material:NoMass of R ${residual} m²·K/W is added to the set's layers.`);
+      warnings.push(`Thermal: authored U ${targetU} W/m²·K is lower than layer set ${setId} (U ${layersU} W/m²·K); the authored value requires residual R ${residual} m²·K/W.`);
       const layers = [...layered.layers, buildEpNoMassLayer(`Mat_NoMass_Insul_R${tag}`, residual)];
       return { ...layeredAssembly(sanitizeEpName(`Const_LayerSet_${set.id}_R${String(roundN(target, 3)).replace(".", "_")}`), layers, warnings, setId), authoredTarget: true };
     }
     warnings.push(`Thermal: authored U ${targetU} W/m²·K is higher than layer set ${setId} (U ${layersU} W/m²·K); the authored value wins as a no-mass construction. Remove the authored value to use the layers.`);
-    return { ...noMassAssembly(target, warnings), layerSetId: setId };
+    return { ...noMassAssembly(target, warnings), layerSetId: setId, authoredTarget: true };
   }
 
 
@@ -627,12 +627,43 @@ function defaultAssembly(category: AnalyticalSurface["category"], warnings: stri
   };
 }
 
+// EnergyPlus Construction has Outside Layer followed by Layer 2 through Layer 10.
+// Check the final list, including any residual needed for the authored R or U.
+const MAX_CONSTRUCTION_LAYERS = 10;
+
 function layeredAssembly(
   constructionName: string,
   layers: readonly ResolvedThermalMassLayer[],
   warnings: string[],
   layerSetId: string,
 ): ResolvedSurfaceThermalAssembly {
+  if (layers.length > MAX_CONSTRUCTION_LAYERS) {
+    // Preserve the exposed finish, layer order and as much actual heat capacity
+    // as possible. Replace only the smallest required adjacent range with its
+    // steady-state resistance. A tie goes to the innermost range.
+    const width = layers.length - MAX_CONSTRUCTION_LAYERS + 1;
+    let first = layers.length - width;
+    let leastHeat = Infinity;
+    for (let start = first; start >= 1; start--) {
+      const heat = layers.slice(start, start + width).reduce((sum, l) => sum + l.heatCapacityJPerM2K, 0);
+      if (heat < leastHeat) {
+        first = start;
+        leastHeat = heat;
+      }
+    }
+    const replaced = layers.slice(first, first + width);
+    const r = roundN(replaced.reduce((sum, l) => sum + l.rSiM2KPerW, 0), 4);
+    const equivalent = buildEpNoMassLayer(`Mat_Equivalent_R${String(r).replace(".", "_")}`, r);
+    const reduced = [...layers.slice(0, first), equivalent, ...layers.slice(first + width)];
+    const issue = `layer set ${layerSetId} requires ${layers.length} layers including any residual, exceeding the EnergyPlus limit of ${MAX_CONSTRUCTION_LAYERS}`;
+    const names = replaced.map((l) => l.materialId ?? l.epMaterialName).join(", ");
+    warnings.push(`Thermal: ${issue}. Layers ${first + 1}–${first + width} (${names}) use equivalent resistance without thermal mass. Dynamic results are approximate. Simplify the assembly before compliance review.`);
+    return {
+      ...layeredAssembly(constructionName, reduced, warnings, layerSetId),
+      layerSetIssue: issue,
+      reducedLayers: { first: first + 1, last: first + width },
+    };
+  }
   let materialR = 0;
   let heatCap = 0;
   let massThicknessMm = 0;
@@ -649,7 +680,7 @@ function layeredAssembly(
   return {
     constructionName,
     thermalMassMode: primaryMaterialId ? "layered_mass" : "no_mass",
-    layers: layers.slice(0, 10),
+    layers,
     materialRSiM2KPerW: roundN(materialR, 4),
     totalRSiM2KPerW: roundN(totalR, 4),
     uValueWPerM2K: roundN(1 / totalR, 4),

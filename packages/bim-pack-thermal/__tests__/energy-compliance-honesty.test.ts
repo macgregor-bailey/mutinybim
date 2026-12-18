@@ -204,6 +204,50 @@ describe("layer sets drive EnergyPlus constructions", () => {
     expect(row?.uValueSi).toBeCloseTo(expectedU, 2);
   });
 
+  it.each([
+    { count: 9, targetU: 0.25, reduced: false },
+    { count: 10, targetU: 0.25, reduced: true },
+    { count: 10, targetU: undefined, reduced: false },
+    { count: 11, targetU: undefined, reduced: true },
+  ])("reconstructs emitted R with $count layers and target U $targetU", ({ count, targetU, reduced }) => {
+    const set: MaterialLayerSet = {
+      id: "test.multi",
+      layers: Array.from({ length: count }, () => ({ materialId: "architecture.concrete", thicknessMm: 20 })),
+    };
+    const type = makeType("type-multi", ["wall"], {
+      "material.layer_set": set.id,
+      ...(targetU ? { "architecture.thermal_transmittance": targetU } : {}),
+    });
+    const model = makeRoom({ southType: "type-multi", types: [type], site: { climateZone: "1A" } });
+    const compiled = compileModelToEpJson(model, { materialLayerSets: new Map([[set.id, set]]) });
+    const wall = [...compiled.surfaceThermalAssemblies.values()].find((a) => a.layerSetId === set.id)!;
+    const doc = compiled.epJson as Record<string, Record<string, Record<string, unknown>>>;
+    const layerNames = Object.values(doc.Construction![wall.constructionName]!).map(String);
+    let emittedR = R_AIR_FILMS_SI;
+    for (const layerName of layerNames) {
+      const mat = doc.Material?.[layerName];
+      emittedR += mat ? Number(mat.thickness) / Number(mat.conductivity) : Number(doc["Material:NoMass"]![layerName]!.thermal_resistance);
+    }
+    expect(wall.totalRSiM2KPerW).toBeCloseTo(emittedR, 3);
+    expect(wall.uValueWPerM2K).toBeCloseTo(1 / emittedR, 3);
+    expect(emittedR).toBeCloseTo(targetU ? 1 / targetU : layeredR(set) + R_AIR_FILMS_SI, 2);
+    expect(layerNames).toHaveLength(10);
+    if (reduced) {
+      expect(wall.layerSetIssue).toMatch(/11 layers.*10/);
+      expect(wall.warnings.join(" ")).toMatch(/without thermal mass/);
+      expect(wall.reducedLayers).toEqual({ first: 10, last: 11 });
+      expect(wall.layers.filter((l) => l.kind === "material")).toHaveLength(9);
+      expect(wall.heatCapacityJPerM2K).toBeCloseTo(wall.layers[0]!.heatCapacityJPerM2K * 9);
+      const report = extractThermalEnvelopeAndAssumptions(model, { materialLayerSets: new Map([[set.id, set]]) });
+      const row = report.assemblies.find((a) => a.epConstructionName === wall.constructionName);
+      expect(row).toMatchObject({ compliance: "N/A", codeLimit: "Not checked (reduced layers)" });
+      expect(report.warnings.join(" ")).toMatch(/Layers 10–11.*approximate/);
+    } else {
+      expect(wall.layerSetIssue).toBeUndefined();
+      expect(wall.heatCapacityJPerM2K).toBeGreaterThan(0);
+    }
+  });
+
   it("an incomplete layer set names its missing layers and never reports a made-up R", () => {
     const incomplete: MaterialLayerSet = {
       id: "test.incomplete_wall",

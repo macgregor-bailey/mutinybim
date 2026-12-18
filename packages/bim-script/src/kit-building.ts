@@ -2308,10 +2308,11 @@ export const building = {
           ...(rValue.parsedNumericSi !== undefined ? { rValue } : {}),
         } as unknown as AnalyticalSurface;
         const resolved = resolveSurfaceThermalAssembly(model, probe);
+        if (resolved.layerSetIssue && !resolved.layerSetMissing) incompleteFields.push(resolved.layerSetIssue);
         const source: NonNullable<AssemblyThermalInspection["effective"]>["source"] =
           resolved.thermalMassMode === "default"
             ? "default"
-            : resolved.layerSetId && resolved.thermalMassMode === "layered_mass" && !resolved.authoredTarget
+            : resolved.layerSetId && !resolved.authoredTarget
               ? "layer_set"
               : hasAuthoredUR
                 ? "authored"

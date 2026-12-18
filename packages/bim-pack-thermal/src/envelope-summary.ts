@@ -153,6 +153,8 @@ export function ashrae901LimitsForClimateZone(rawZone?: string): Ashrae901Climat
 export interface EnvelopeAssemblySummaryRow {
   readonly category: EnvelopeCategory;
   readonly assemblyName: string;
+  /** Metric caption for generated opening dimensions, measured from the model before inch rounding. */
+  readonly metricAssemblyName?: string;
   readonly epConstructionName: string;
   readonly count: number;
   /** Plan North cardinal orientations ("North" | "East" | "South" | "West" | "Roof / Horiz" | "Ground / Slab"). */
@@ -474,7 +476,7 @@ function resolveSurfaceOrientation(
   };
 }
 
-function resolveAssemblyLabel(model: ModelState, sourceElementId: ElementId | undefined, fallback: string): string {
+function resolveAssemblyLabel(model: ModelState, sourceElementId: ElementId | undefined, fallback: string, metric = false): string {
   if (!sourceElementId) return fallback;
   const el = model.elements[sourceElementId];
   if (!el) return fallback;
@@ -497,9 +499,11 @@ function resolveAssemblyLabel(model: ModelState, sourceElementId: ElementId | un
     }
   }
   if (el.kind === "opening") {
-    const wMm = typeof el.width === "number" ? Math.round(el.width / 25.4) : 0;
-    const hMm = typeof el.height === "number" ? Math.round(el.height / 25.4) : 0;
-    const sizeLabel = wMm > 0 && hMm > 0 ? ` (${wMm}"x${hMm}")` : "";
+    const width = el.width ?? 0;
+    const height = el.height ?? 0;
+    const sizeLabel = width <= 0 || height <= 0 ? "" : metric
+      ? ` (${Math.round(width)} × ${Math.round(height)} mm)`
+      : ` (${Math.round(width / 25.4)}"x${Math.round(height / 25.4)}")`;
     return `${el.openingType === "door" ? "Exterior Door" : "Exterior Window"}${sizeLabel}`;
   }
   return fallback;
@@ -530,7 +534,7 @@ function resolveSurfaceThermalMetrics(
   const heatCapacityJPerM2K = resolvedAssembly?.heatCapacityJPerM2K ?? 0;
 
   // The compiled construction came from the wall's layer set: report exactly what EnergyPlus gets.
-  if (resolvedAssembly?.layerSetId && resolvedAssembly.thermalMassMode !== "default" && !resolvedAssembly.authoredTarget && resolvedAssembly.thermalMassMode === "layered_mass") {
+  if (resolvedAssembly?.layerSetId && resolvedAssembly.thermalMassMode !== "default" && !resolvedAssembly.authoredTarget) {
     return {
       uSi: resolvedAssembly.uValueWPerM2K,
       rSi: resolvedAssembly.totalRSiM2KPerW,
@@ -563,7 +567,7 @@ function resolveSurfaceThermalMetrics(
     return {
       uSi: resolvedAssembly.uValueWPerM2K,
       rSi: resolvedAssembly.totalRSiM2KPerW,
-      source: resolvedAssembly.thermalMassMode === "layered_mass" && !resolvedAssembly.authoredTarget ? "Layer Set" : "Authored",
+      source: "Authored",
       thermalMassMode,
       heatCapacityJPerM2K,
     };
@@ -920,6 +924,7 @@ export function extractThermalEnvelopeAndAssumptions(
   interface AssemblyAcc {
     category: EnvelopeCategory;
     assemblyName: string;
+    metricAssemblyName?: string;
     epConstructionName: string;
     count: number;
     orientations: Set<CardinalOrientation>;
@@ -946,6 +951,7 @@ export function extractThermalEnvelopeAndAssumptions(
   }
 
   const assemblyMap = new Map<string, AssemblyAcc>();
+  const reducedConstructions = new Set<string>();
   const orientAcc = new Map<
     CardinalOrientation,
     { grossM2: number; glazingM2: number; doorM2: number; netOpaqueM2: number; sumNx: number; sumNy: number }
@@ -971,6 +977,7 @@ export function extractThermalEnvelopeAndAssumptions(
   function addAssemblySample(sample: {
     category: EnvelopeCategory;
     assemblyName: string;
+    metricAssemblyName?: string;
     epConstructionName: string;
     orientation: CardinalOrientation;
     bearing?: OrientationBearing;
@@ -987,12 +994,13 @@ export function extractThermalEnvelopeAndAssumptions(
     massClass?: { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number };
     isGlazedDoor: boolean;
   }): void {
-    const key = `${sample.category}::${sample.assemblyName}::${sample.epConstructionName}`;
+    const key = `${sample.category}::${sample.assemblyName}::${sample.metricAssemblyName ?? ""}::${sample.epConstructionName}`;
     let acc = assemblyMap.get(key);
     if (!acc) {
       acc = {
         category: sample.category,
         assemblyName: sample.assemblyName,
+        ...(sample.metricAssemblyName ? { metricAssemblyName: sample.metricAssemblyName } : {}),
         epConstructionName: sample.epConstructionName,
         count: 0,
         orientations: new Set(),
@@ -1087,6 +1095,7 @@ export function extractThermalEnvelopeAndAssumptions(
       const ori = resolvedOri.planOrientation;
       const epConst = compiled.surfaceConstructionNames.get(s.id) ?? "Const_ExteriorWall_Default";
       const resolvedAssembly = compiled.surfaceThermalAssemblies.get(s.id);
+      if (resolvedAssembly?.reducedLayers) reducedConstructions.add(resolvedAssembly.constructionName);
       const metrics = resolveSurfaceThermalMetrics(s, epConst, resolvedAssembly);
       const assemblyName = resolveAssemblyLabel(model, s.sourceElementId, cat);
 
@@ -1104,10 +1113,12 @@ export function extractThermalEnvelopeAndAssumptions(
                 ? "Skylight"
                 : "Window / Glazing";
           const subAssemblyName = resolveAssemblyLabel(model, sub.elementId, subCat);
+          const metricName = resolveAssemblyLabel(model, sub.elementId, subCat, true);
 
           addAssemblySample({
             category: subCat,
             assemblyName: subAssemblyName,
+            ...(metricName !== subAssemblyName ? { metricAssemblyName: metricName } : {}),
             epConstructionName: subEpConst,
             orientation: ori,
             ...(resolvedOri.bearing ? { bearing: resolvedOri.bearing } : {}),
@@ -1289,7 +1300,11 @@ export function extractThermalEnvelopeAndAssumptions(
         framedWallClass,
         roofClass,
       };
-      const check = evaluateCodeCompliance(acc.category, uIp, shgc, acc.thermalSource, codeLimits, acc.isGlazedDoor, classes);
+      // A reduced construction cannot establish the original assembly's mass class.
+      const reduced = reducedConstructions.has(acc.epConstructionName);
+      const check = reduced
+        ? { limitLabel: "Not checked (reduced layers)", compliance: "N/A" as const }
+        : evaluateCodeCompliance(acc.category, uIp, shgc, acc.thermalSource, codeLimits, acc.isGlazedDoor, classes);
       // Compare raw values before rounding the display. A tolerance used by
       // the software does not establish an allowance in the adopted code.
       const usedTolerance = check.compliance === "PASS" &&
@@ -1307,6 +1322,7 @@ export function extractThermalEnvelopeAndAssumptions(
       return {
         category: acc.category,
         assemblyName: acc.assemblyName,
+        ...(acc.metricAssemblyName ? { metricAssemblyName: acc.metricAssemblyName } : {}),
         epConstructionName: acc.epConstructionName,
         count: acc.count,
         orientations,
@@ -1329,7 +1345,7 @@ export function extractThermalEnvelopeAndAssumptions(
         thermalSource: acc.thermalSource,
         thermalMassMode: acc.thermalMassMode,
         heatCapacityJPerM2K,
-        ashrae901Limit: ashrae.limitLabel,
+        ashrae901Limit: reduced ? check.limitLabel : ashrae.limitLabel,
         codeBasis: codeLimits.codeBasis,
         codeLimit: check.limitLabel,
         ...(check.codeClass ? { codeClass: check.codeClass } : {}),

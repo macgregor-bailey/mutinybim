@@ -96,7 +96,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(report.totals.passCount).toBeGreaterThanOrEqual(12);
 
     const names = report.assemblies.map((a) => a.assemblyName);
-    expect(names).toContain('Flat Concrete Roof Deck — 8" Polyiso (R-31)');
+    expect(names).toContain('Flat Concrete Roof Deck — Polyiso (R-31)');
     expect(names).toContain('Standing-Seam Metal Shed Roof — Polyiso (R-33)');
     expect(names.some((n) => n.includes("Smooth White Stucco"))).toBe(true);
     expect(names.some((n) => n.includes("Storefront Curtain Wall"))).toBe(true);

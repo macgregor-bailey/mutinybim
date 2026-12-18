@@ -521,7 +521,7 @@ function resolveSurfaceConstruction(
 
   if (resolved.layers.length > 0 && !reg.constructions[resolved.constructionName]) {
     const entry: Record<string, unknown> = { outside_layer: resolved.layers[0]!.epMaterialName };
-    for (let i = 1; i < Math.min(resolved.layers.length, 10); i++) {
+    for (let i = 1; i < resolved.layers.length; i++) {
       entry[`layer_${i + 1}`] = resolved.layers[i]!.epMaterialName;
     }
     reg.constructions[resolved.constructionName] = entry;
