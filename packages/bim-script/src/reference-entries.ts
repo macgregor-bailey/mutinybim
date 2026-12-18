@@ -1722,10 +1722,18 @@ export default defineScript({
   },
   {
     name: "building.ceiling",
-    summary: "A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: \"2x4\" | \"2x2\"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.",
-    signature: "ceiling(ctx: ScriptContext, spec: { level: string; outline: readonly PlanPoint[]; height: Measure; space?: string; form?: \"flat\" | \"sloped\" | \"cloud\" | \"soffit\" | \"open_to_structure\"; grid?: CeilingGridSpec; holes?: readonly (readonly PlanPoint[])[]; slope?: { directionDeg: number; pitch: number }; reference?: PlanPoint; typeId?: string; material?: string; id?: string }): string",
+    summary: "A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: \"2x4\" | \"2x2\"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there. Ceilings brought in from an IFC file keep the file's thickness.",
+    signature: "ceiling(ctx: ScriptContext, spec: { level: string; outline: readonly PlanPoint[]; height: Measure; thickness?: Measure; space?: string; form?: \"flat\" | \"sloped\" | \"cloud\" | \"soffit\" | \"open_to_structure\"; grid?: CeilingGridSpec; holes?: readonly (readonly PlanPoint[])[]; slope?: { directionDeg: number; pitch: number }; reference?: PlanPoint; typeId?: string; material?: string; id?: string }): string",
     example: layout(`${WALLS}\n    const office = building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office" });\n    const inside = [{ x: units.ft(1), y: units.ft(1) }, { x: units.ft(29), y: units.ft(1) }, { x: units.ft(29), y: units.ft(19) }, { x: units.ft(1), y: units.ft(19) }];\n    const ceiling = building.ceiling(ctx, { level: "L1", space: office, form: "flat", grid: { preset: "2x4", origin: { x: units.ft(1), y: units.ft(1) } }, material: "architecture.act_ceiling", outline: inside, height: units.ft(9) });\n    ctx.report("Ceiling", ceiling);`),
-    topics: ["ceiling", "ceilings", "ceiling height", "ceiling grid", "ceiling tile", "2x4", "2x2", "sloped ceiling", "soffit", "cloud", "acoustic tile", "gypsum ceiling", "reflected ceiling"],
+    topics: ["ceiling", "ceilings", "ceiling height", "ceiling thickness", "ceiling grid", "ceiling tile", "2x4", "2x2", "sloped ceiling", "soffit", "cloud", "acoustic tile", "gypsum ceiling", "reflected ceiling"],
+  },
+  {
+    name: "building.setCeilingThickness",
+    summary: "Set an existing ceiling's own thickness, up from its underside: its height (the underside a room reads) stays where it is. `null` takes its own thickness away, so it is drawn 20 mm thick as before. Drawn in 3D, the mesh export and IFC export.",
+    signature: "setCeilingThickness(ctx: ScriptContext, ceilingId: string, thickness: Measure | null): void",
+    example: KIT_EXAMPLE_SOURCES["ceiling-thickness"] ?? "",
+    topics: ["ceiling", "ceiling thickness", "thick", "board", "acoustic tile", "gypsum ceiling", "ifc import", "resize"],
+    searchPhrases: ["make the ceiling thicker", "change ceiling thickness", "set ceiling board thickness"],
   },
   {
     name: "building.ceilingTileCenter",
@@ -3065,6 +3073,21 @@ export default defineScript({
     signature: "refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: \"symbols\" | \"full\" }): readonly { typeId: string; familyName: string; typeName: string }[]",
     example: layout(`    const updated = parts.refreshBuiltins(ctx);\n    ctx.report("refreshed", updated.length);`),
     topics: ["refresh symbols", "upgrade part types", "built-in symbols", "annotative symbols", "stale symbols", "refreshBuiltins"],
+  },
+  {
+    name: "parts.connectorAt",
+    summary: "Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size`, `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level). It is the kernel's own connector read (the one `route_run` uses for a `from`/`to` on a part), so the part's rotation, mount and values are already applied: no hand-turning of the type's local offsets. `ahead(distance, left?)` returns a plan point out along the facing (and to its left; negative for right) for route points square to a turned part. Pipe legs may sit square to what the run joins as well as to east-west and the working angle, so a drain leaves a unit turned a few degrees and runs on square to it (example `connector-square-route`). Not `PartBuilder.connectorAt`, which adds a connector to a part type.",
+    signature: "connectorAt(ctx: ScriptContext, partId: string, connectorId: string): PartConnectorRead",
+    example: KIT_EXAMPLE_SOURCES["connector-square-route"]!,
+    topics: ["connector position", "connector world position", "connector location", "connector direction", "connector facing", "connector heading", "connector height", "connector elevation", "where is the connector", "rotated part connector", "turned unit", "square to the unit", "base height", "offset above level", "hook up pipe", "connect pipe to rotated equipment", "condensate", "ahead", "leg runs at", "skewed building"],
+    searchPhrases: ["connector world position", "where is a part's connector", "pipe a rotated unit", "connector position and direction"],
+  },
+  {
+    name: "parts.placement",
+    summary: "Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`. A part not placed yet is refused with words. For a connector's own position and facing use `parts.connectorAt`.",
+    signature: "placement(ctx: ScriptContext, partId: string): PartPlacementRead",
+    example: layout(`    const unit = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.in(18), rotationDeg: 30, mark: "RTU-1" });\n    const at = parts.placement(ctx, unit.id);\n    ctx.report("RTU-1 base above level, ft", units.in_(at.base, "ft"));\n    ctx.report("RTU-1 rotation", at.rotationDeg);`, `{ levels: true, kinds: ["part", "part_type"] }`),
+    topics: ["part placement", "base height", "offset above level", "height above level", "part elevation", "part position", "part rotation", "rotationDeg", "offsetMm", "where is the part"],
   },
   {
     name: "parts.setConnectorDisposition",
