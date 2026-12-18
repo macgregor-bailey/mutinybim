@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { builtinPartType, runFacePlacement, resolveConnectors, DEFAULT_SETTINGS, executeCommand, partConnector, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { builtinPartType, resolveFitting, runFacePlacement, resolveConnectors, DEFAULT_SETTINGS, executeCommand, partConnector, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { runScript, sliceModel } from "@permitzip/bim-script";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import fixture from "../examples/duct-registers";
@@ -32,6 +32,7 @@ function at(m: ModelState, mark: string) {
   const host = m.elements[tap.host.segmentId];
   if (host?.kind !== "run_segment") throw new Error("Missing host");
   const port = partConnector(part, type, "neck")!;
+  expect(resolveFitting(null, tap)).toBeNull();
   expect(tap.ports[0]?.position).toEqual(port.position);
   expect(tap.ports[0]?.link).toEqual({ elementId: part.id, port: "neck" });
   expect(host.branches).toEqual([tap.id]);
