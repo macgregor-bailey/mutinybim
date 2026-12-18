@@ -65,9 +65,10 @@ commands, one undo step) or **part types**. The core tools are:
    To choose the checks, pass `clashes: { scope:
    "touched" | "level" | "all", types: ["hard", "self", "soft", "clearance",
    "dedicated_space", "ceiling", "placement", "connectors", "junctions"],
-   min_severity: "error" | "warning", detail: "summary" | "compact" | "full",
+   min_severity: "error" | "warning" | "info", detail: "summary" | "compact" | "full",
    tolerance_in, soft_clearance_in, structure_clearance_in, max_findings }`
-   for immediate clash feedback on the previewed edits without saving. Inside
+   for immediate clash feedback on the previewed edits without saving.
+   `"hard"` is a type, not a severity; "changed" is `scope: "touched"`. Inside
    a script, `checks.clashes(ctx, spec)` and `checks.clashReport(ctx, spec)`
    support the same filters. Tell the person in plain words what the
    preview does: how many things it creates, changes and deletes, the label,
@@ -75,8 +76,11 @@ commands, one undo step) or **part types**. The core tools are:
 6. **Approve.** Only when the status is `previewed`, call the tool in
    `apply_with.tool` with `apply_with.args` **unchanged** (`bim_apply_output`
    for edits, `bim_save_part_type` for parts, with `save_as` filled in). It
-   waits for the person's approval. Report the saved revision, or the
-   refusal, word for word.
+   waits for the person's approval. Report the saved revision and
+   `verification.summary` with the read revision from `verification.evidence`.
+   Inspect mismatches and new findings before describing the result.
+   If a `verification_note` replaces verification, report the limitation
+   and read the saved model. Relay any refusal word for word.
 
 **Send a script's text once.** The first call carries
 `script: { source, reads }`. Every answer about it has a `script_id`; after
