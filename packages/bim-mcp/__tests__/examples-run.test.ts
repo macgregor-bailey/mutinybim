@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
@@ -435,6 +435,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.map(({ label, value }) => label === "Wall top under the gable" ? "profile" : (value as ClashReport).total)).toEqual([1, 0, "profile", 0]);
   }, 120_000);
 
+  it("civil-spot-elevations builds a TIN from three spots and prints them on C-111", async () => {
+    const { model, report } = await run("civil-spot-elevations");
+    expect(report).toEqual([{ label: "Spot TIN", value: { tin: "gs-spot-demo", spots: ["spot-demo-tc", "spot-demo-fg", "spot-demo-me"], centroidElevationMm: 30653 } }]);
+    const spots = Object.values(model.elements).filter((el) => String(el.kind) === "civil.spot_elevation");
+    expect(spots.map((el) => (el as unknown as { label: string; basis: string }).label).sort()).toEqual(["FG", "ME", "TC"]);
+    const sheet = Object.values(model.elements).find((el) => el.kind === "sheet" && el.number === "C-111");
+    if (!sheet) throw new Error("Expected the spot elevation sheet C-111");
+    const svg = sceneToSvg(buildSheetSceneFor(model, sheet.id, { projectName: "Spot example" })).replace(/\u00a0/g, " ");
+    for (const label of ["TC 100.50'", "FG 101.30'", "ME 99.90'"]) expect(svg).toContain(">" + label + "<");
+    expect(svg.toLowerCase()).toContain("project zero");
+  }, 120_000);
+
   it("terrain-wall-contact distinguishes a lateral gap from a low point in the grade", async () => {
     const { model, report } = await run("terrain-wall-contact");
     expect(report).toEqual([
@@ -542,6 +554,18 @@ describe("examples: every showcase script runs through the core tools", () => {
       { label: "Clashes the new pipes are in", value: [near[0]?.elements] },
       { label: "Whole model", value: expect.objectContaining({ total: 2, by_rule: { "clash-hard": 2 } }) },
     ]);
+  }, 120_000);
+
+  it("duct-through-wall-opening: ducts in openings made for them are penetrations; a duct at a too-small opening is still a hard clash", async () => {
+    const { report, label } = await run("duct-through-wall-opening");
+    const ducts = report?.find((r) => r.label === "Ducts")?.value as { outsideAir: string; exhaust: string; tooBig: string };
+    const found = report?.find((r) => r.label === "Wall findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(ducts.outsideAir)).toEqual(["penetration"]);
+    expect(of(ducts.exhaust)).toEqual(["penetration"]);
+    expect(of(ducts.tooBig)).toEqual(["clash-hard"]);
+    expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/opening OA-2 is too small for it/);
+    expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
   }, 120_000);
 
   it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {

@@ -74,12 +74,14 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Schedule column and formula syntax (documents.schedule)": { stage: "document" },
   "Write and verify a local requirement rule": { stage: "check" },
   "Provenance, locked decisions and detail staleness": { stage: "check" },
+  "Verify a saved edit": { stage: "check" },
   "Export 3D/DWG": { stage: "exchange" },
   "CAD link": { stage: "exchange" },
   "Hosted model branching": { stage: "setup" },
   "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
   "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
+  "Line-of-sight study": { stage: "check" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
 /** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */
