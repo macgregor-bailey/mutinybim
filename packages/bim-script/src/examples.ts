@@ -214,6 +214,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "sheet-values",
+    title: "Check sheet values in a generator",
+    builds: "Read the G-025 cover on Showcase and report an assumed margin. Remove the ASSUMED comment to see the warning.",
+    fixture: "showcase",
+    topics: ["sheet values", "assumed", "generator", "pinned read", "literal", "unread sheet"],
+  },
+  {
     name: "schematic-sheet-fit",
     title: "Fit an HVAC system schematic to a sheet",
     builds: "A rooftop unit ducted into one room, its live HVAC system schematic and an empty hydronic schematic. documents.printedSize reads the size each prints at (a live diagram isn't drawn to a scale, so scale: null); each is placed from that size with its frame starting 40 mm in from the sheet's corner, and Print Proof finds no frame past the border or overlapping. The empty schematic prints a 4 in x 2 in frame.",
