@@ -1470,13 +1470,7 @@ test.each([
   const owner = await app!.db.userByEmail("sam@example.com");
   if (!owner) throw new Error("no model owner");
   const host = await app!.models.host(modelId);
-  // The owner asks for approval at each step on this model's branches (#1402), so the branch apply waits for a person.
-  const ruleBase = await host.main.sequencer.head();
-  expect(await host.main.sequencer.submit({
-    idempotencyKey: "owner-turns-on-branch-approvals", baseRevision: ruleBase.revision,
-    actor: { id: owner.id, name: owner.display_name, kind: "human" },
-    command: { type: "set_branch_approvals", approvals: "each_step", expected: "none" },
-  })).toMatchObject({ status: "committed" });
+  // A person approves each step on a branch unless the owner opts in (#1402), so the branch apply waits for a person.
   const mainBefore = await host.main.sequencer.head();
   const branch = await host.registry.create({ baseModelId: modelId, name: "Option A", baseRevision: mainBefore.revision, createdBy: owner.id });
   const other = await host.registry.create({ baseModelId: modelId, name: "Option B", baseRevision: mainBefore.revision, createdBy: owner.id });
