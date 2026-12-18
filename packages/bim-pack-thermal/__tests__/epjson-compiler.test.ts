@@ -34,7 +34,14 @@ describe("@permitzip/bim-pack-thermal epJSON 26.1 compiler (#306)", () => {
 });
 
 describe("interzone area matching", () => {
-  it.each([3000, 3060, 3800])("checks a 3000 mm face against a %i mm face", (length) => {
+  it.each([
+    { west: 3000, east: 3000, matches: true },
+    { west: 3000, east: 3060, matches: true },
+    { west: 3000, east: 3800, matches: false },
+    { west: 2200, east: 2244, matches: true },
+    { west: 2244, east: 2200, matches: true },
+    { west: 2200, east: 2245, matches: false },
+  ])("checks a $west mm face against a $east mm face", ({ west, east, matches }) => {
     const levelId = asElementId("level");
     const core = { version: 1, authoredRev: {} };
     const room = (name: string, x: number, y: number): Space => ({
@@ -48,12 +55,12 @@ describe("interzone area matching", () => {
       modelId: "pair-test", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
       elements: {
         level: { ...core, id: levelId, kind: "level", name: "First", elevationMm: 0, buildingStory: true },
-        west: room("west", 0, 3000), east: room("east", 4000, length),
+        west: room("west", 0, west), east: room("east", 4000, east),
       },
     });
     const faces = compiled.epJson["BuildingSurface:Detailed"] as Record<string, Record<string, unknown>>;
     const paired = Object.entries(faces).filter(([, f]) => f.outside_boundary_condition === "Surface");
-    if (length === 3800) {
+    if (!matches) {
       expect(paired).toHaveLength(0);
       expect(compiled.warnings.join(" ")).toMatch(/interzone areas.*split/i);
       expect(Object.values(faces).filter(f => f.outside_boundary_condition === "Adiabatic")).toHaveLength(2);

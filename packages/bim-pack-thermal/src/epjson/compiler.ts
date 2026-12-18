@@ -943,7 +943,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         // as the reference so a partial overlap cannot consume a valid mate.
         const a = ps.surface.netAreaM2;
         const b = cand.surface.netAreaM2;
-        if (Math.max(a, b) > Math.min(a, b) * 1.02) {
+        // Keep the 2% boundary inclusive when conversion to m² and the
+        // multiplication round in opposite directions (6.6 and 6.732 m²).
+        const limit = Math.min(a, b) * 1.02;
+        if (Math.max(a, b) - limit > Number.EPSILON * limit) {
           if (!areaConflicts.has(ps.name)) areaConflicts.set(ps.name, cand);
           continue;
         }
