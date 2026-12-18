@@ -916,6 +916,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   // Pair reciprocal inter-zone surfaces before writing BuildingSurface:Detailed
   const pairedPartner = new Map<string, string>();
+  const areaConflicts = new Map<string, PendingSurface>();
   for (const ps of pendingSurfaces) {
     if (pairedPartner.has(ps.name)) continue;
     if (ps.surface.adjacency.kind !== "surface" && ps.surface.adjacency.kind !== "air_boundary") continue;
@@ -937,6 +938,15 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       const opposing = dot3(ps.surface.normal, cand.surface.normal) < -0.85;
       const d = dist3(ps.centroid, cand.centroid);
       if (sameSource || (opposing && d < 600)) {
+        // EnergyPlus 26.1 SurfaceGeometry.cc checks interzone area in both
+        // directions. Our zone multipliers are one. Use the smaller area
+        // as the reference so a partial overlap cannot consume a valid mate.
+        const a = ps.surface.netAreaM2;
+        const b = cand.surface.netAreaM2;
+        if (Math.max(a, b) > Math.min(a, b) * 1.02) {
+          if (!areaConflicts.has(ps.name)) areaConflicts.set(ps.name, cand);
+          continue;
+        }
         if (d < bestDist) {
           bestDist = d;
           best = cand;
@@ -970,6 +980,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   for (const ps of pendingSurfaces) {
     const { surface } = ps;
+    const conflict = areaConflicts.get(ps.name);
+    if (conflict && !pairedPartner.has(ps.name)) {
+      warnings.push(
+        `Interzone areas differ by more than 2% for ${ps.name} (${roundN(surface.netAreaM2, 4)} m²) and ${conflict.name} (${roundN(conflict.surface.netAreaM2, 4)} m²). Split or align the boundaries before using the loads.`,
+      );
+    }
     let outsideBoundaryCondition: string;
     let sunExposure: "SunExposed" | "NoSun" = "NoSun";
     let windExposure: "WindExposed" | "NoWind" = "NoWind";
