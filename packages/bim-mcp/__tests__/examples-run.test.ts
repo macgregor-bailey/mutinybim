@@ -79,7 +79,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("insulation-fit measures the same Showcase gap against two expectations without an edit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["insulation-fit"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report).toMatchObject([
@@ -167,7 +167,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("check-door-travel finds the Showcase stop without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["check-door-travel"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report).toMatchObject([{ label: "HD-1 swing", value: {
@@ -200,7 +200,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("discard-branch-changes inspects the untouched Showcase fixture on Main without saving (#1335)", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["discard-branch-changes"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report).toEqual([{ label: "Discard exercise", value: { branch: "Main", wallPresent: true, viewName: "Undo exercise wall", addedLevelPresent: false } }]);
@@ -208,7 +208,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("undo-own-revision inspects the untouched Showcase fixture without saving (#1335)", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-own-revision"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report).toEqual([{ label: "Undo exercise", value: expect.objectContaining({ wallPresent: true, mine: [] }) }]);
@@ -216,7 +216,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("floor-finish-coverage checks the saved pavers on Showcase A-101 without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["floor-finish-coverage"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report?.map(r => r.value)).toMatchObject([
@@ -310,7 +310,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("design-option-brief measures existing Showcase outlines without editing", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["design-option-brief"]!, {
-      repoRoot: REPO_ROOT, modelId: "design-option-brief", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase("design-option-brief"),
     });
     expect(result.steps).toBe(0);
     expect(result.model.elements["sheet-design-option-brief"]).toMatchObject({ kind: "sheet", number: "G-905" });
@@ -664,7 +664,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("guarded-space-redraw reviews Showcase scope without editing", async () => {
     const example = KIT_EXAMPLE_SOURCES["guarded-space-redraw"]!;
-    const result = await runExample(example, { repoRoot: REPO_ROOT, modelId: "guarded-redraw", start: "showcase" });
+    const result = await runExample(example, { repoRoot: REPO_ROOT, start: freshShowcase("guarded-redraw") });
     expect(result.steps).toBe(0);
     expect(result.report).toMatchObject([
       { label: "Out-of-region proposal", value: { state: "refused" } },
@@ -968,6 +968,35 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     // The source riser was 250 mm longer before it was lowered; the copy's is 70 mm shorter than that.
     expect(z("sa-2c-riser-s1") - zStart("sa-2c-riser-s1")).toBeCloseTo(z("sa-1c-riser-s1") + 250 - zStart("sa-1c-riser-s1") - 70, 3);
     expect(r.label).toBe("Lowered unit 1C 250 mm (15 pieces, 5 of them parts; sa-1c-riser-s1 stretched) and copied it to Level 2 70 mm lower (sa-2c-riser-s1 stretched)");
+  }, 120_000);
+
+  it("air-terminals-and-wall-caps: built-in diffusers, register, filter grille, wall caps and intake hood; a drawn grille with terminal params; the ERV ducted and linked", async () => {
+    const r = await run("air-terminals-and-wall-caps");
+    const byMark = (mark: string) => ofKind(r.model, "part").find((p) => field<string>(p, "mark") === mark);
+    const typeOf = (mark: string) => field<string>(byMark(mark), "typeId");
+    expect(typeOf("SD-1")).toBe("builtin:supply-diffuser-12@1");
+    expect(typeOf("SD-3")).toBe("builtin:supply-diffuser-10@1");
+    expect(typeOf("SR-1")).toBe("builtin:sidewall-register-10x6@1");
+    expect(typeOf("RG-1")).toBe("builtin:return-filter-grille-20@1");
+    expect(typeOf("WC-1")).toBe("builtin:wall-cap-6@1");
+    expect(typeOf("WC-2")).toBe("builtin:dryer-wall-cap-4@1");
+    expect(typeOf("IH-1")).toBe("builtin:intake-hood-6@1");
+    expect(field<Record<string, unknown>>(byMark("EG-1"), "values")).toEqual({ airflow: 50, room: "Bath" });
+    // The caps and hood hang on the facade's outside face; the hood is 19 ft from the ERV's exhaust cap.
+    for (const mark of ["WC-1", "WC-2", "IH-1"]) expect(field<{ kind: string; side: number }>(byMark(mark), "host")).toMatchObject({ kind: "wall_face", side: -1 });
+    const x = (mark: string) => field<{ x: number }>(byMark(mark), "position")!.x;
+    expect(Math.abs(x("WC-1") - x("IH-1"))).toBeCloseTo(19 * 304.8, 0);
+    // Every leg carries its terminal's airflow: 100 CFM outdoor air and exhaust, 50 CFM bath exhaust and bedroom supply.
+    const flows = (system: string) => ofKind(r.model, "run_segment").filter((s) => field<string>(s, "systemId") === system).map((s) => field<number>(s, "flow"));
+    expect(new Set(flows("oa-erv"))).toEqual(new Set([100]));
+    expect(new Set(flows("sa-erv"))).toEqual(new Set([50]));
+    expect(Math.max(...(flows("ea-erv") as number[]))).toBe(100);
+    // The ERV serves the grille, the diffuser, the cap's collar and the hood's collar.
+    const link = r.model.elements["erv-1-serves"];
+    expect(field<{ connector: string }[]>(link, "members")?.map((m) => m.connector)).toEqual(["neck", "neck", "inlet", "outlet"]);
+    // Each cap, hood and register passes its wall through the opening cut for it, and the ducts clear the partitions and each other.
+    expect(ofKind(r.model, "opening")).toHaveLength(4);
+    expect(r.report?.find((x) => x.label === "clashes")?.value).toEqual([]);
   }, 120_000);
 
   it("electrical-room: receptacles by code spacing, a circuit per room, and the panel schedule on a sheet", async () => {
