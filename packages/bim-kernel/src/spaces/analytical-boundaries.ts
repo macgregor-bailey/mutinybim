@@ -6,7 +6,7 @@ import { elementTypeValue } from "../elements/types";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
 import { hostVoidsOf } from "../hosting/voids";
 import { MATERIAL_ID_KEY } from "../materials/contract";
-import { materialLayerSetCatalogue, materialOf } from "../materials/registry";
+import { layerSetIn, materialLayerSetCatalogue, materialIn } from "../materials/registry";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { Vec3 } from "../parts";
@@ -924,6 +924,11 @@ function readFirstValue(elements: Elements, el: BimElement, keys: readonly strin
   return undefined;
 }
 
+/** Prefer the supplied catalogue, otherwise resolve active and project materials together. */
+function layerSetFor(elements: Elements, id: string | undefined, opts?: AnalyticalBoundaryOptions): MaterialLayerSet | undefined {
+  return id ? layerSetIn(elements, id, undefined, opts?.materialLayerSets) ?? undefined : undefined;
+}
+
 function materialLayerSetIdOf(elements: Elements, el: BimElement | undefined): string | undefined {
   if (!el) return undefined;
   // Add-on elements (a roof from an add-on) keep `values` too and declare a layer set the same way core walls and slabs do.
@@ -935,11 +940,6 @@ function materialLayerSetIdOf(elements: Elements, el: BimElement | undefined): s
     if (v === undefined && typeEl && "values" in typeEl) v = (typeEl.values as Readonly<Record<string, unknown>> | undefined)?.[MATERIAL_LAYER_SET_KEY];
   }
   return typeof v === "string" && v.trim().length > 0 ? v : undefined;
-}
-
-function layerSetIn(opts: AnalyticalBoundaryOptions | undefined, id: string | undefined): MaterialLayerSet | undefined {
-  if (!id) return undefined;
-  return (opts?.materialLayerSets ?? materialLayerSetCatalogue()).get(id);
 }
 
 const GLAZING_CATEGORY = "glazing";
@@ -958,10 +958,10 @@ export function glazedWallReason(
   const fn = readFirstValue(elements, el, ["wall_function"], [".wall_function"]);
   if (typeof fn === "string" && fn.trim().toUpperCase().replace(/[^A-Z]/g, "").startsWith("CURTAIN")) return "curtain_function";
   const matId = elementTypeValue(elements, el, MATERIAL_ID_KEY);
-  if (typeof matId === "string" && materialOf(matId)?.category === GLAZING_CATEGORY) return "glazing_material";
-  const set = layerSetIn({ materialLayerSets: catalogue }, materialLayerSetIdOf(elements, el));
+  if (typeof matId === "string" && materialIn(elements, matId)?.category === GLAZING_CATEGORY) return "glazing_material";
+  const set = layerSetIn(elements, materialLayerSetIdOf(elements, el), undefined, catalogue);
   const thick = set?.layers.filter((l) => l.thicknessMm > 0) ?? [];
-  if (thick.length > 0 && thick.every((l) => materialOf(l.materialId)?.category === GLAZING_CATEGORY)) return "glazing_layer_set";
+  if (thick.length > 0 && thick.every((l) => materialIn(elements, l.materialId)?.category === GLAZING_CATEGORY)) return "glazing_layer_set";
   const rawShgc = readFirstValue(elements, el, SHGC_KEYS, SHGC_SUFFIXES);
   if (rawShgc !== undefined) {
     const parsed = parseThermalTextValue(rawShgc, "shgc").parsedNumericSi;
@@ -1471,9 +1471,9 @@ function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyA
 
 function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?: AnalyticalBoundaryOptions) {
   const layerSetId = materialLayerSetIdOf(elements, host);
-  const layerSet = layerSetIn(opts, layerSetId);
-  const assemblyThermal = layerSet ? assemblyThermalSummary(layerSet) : undefined;
-  const glazedWall = glazedWallReason(elements, host, opts?.materialLayerSets ?? materialLayerSetCatalogue());
+  const layerSet = layerSetFor(elements, layerSetId, opts);
+  const assemblyThermal = layerSet ? assemblyThermalSummary(layerSet, { elements }) : undefined;
+  const glazedWall = glazedWallReason(elements, host, opts?.materialLayerSets);
   const rawU = host ? readFirstValue(elements, host, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const rawR = host ? readFirstValue(elements, host, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
   return {
@@ -1852,8 +1852,8 @@ function extractOutlineSurfaces(
   const floorSourceId = !spaceIsVoid && atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
   const floorSourceEl = floorSourceId ? elements[floorSourceId] : undefined;
   const floorLayerSetId = materialLayerSetIdOf(elements, floorSourceEl);
-  const floorLayerSet = layerSetIn(opts, floorLayerSetId);
-  const floorThermal = floorLayerSet ? assemblyThermalSummary(floorLayerSet) : undefined;
+  const floorLayerSet = layerSetFor(elements, floorLayerSetId, opts);
+  const floorThermal = floorLayerSet ? assemblyThermalSummary(floorLayerSet, { elements }) : undefined;
   const floorRawU = floorSourceEl ? readFirstValue(elements, floorSourceEl, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const floorRawR = floorSourceEl ? readFirstValue(elements, floorSourceEl, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
 
@@ -1913,8 +1913,8 @@ function extractOutlineSurfaces(
       : (topSurfaceElId ?? structAboveId);
   const topEl = topElId ? elements[topElId] : undefined;
   const topLayerSetId = materialLayerSetIdOf(elements, topEl);
-  const topLayerSet = layerSetIn(opts, topLayerSetId);
-  const topThermal = topLayerSet ? assemblyThermalSummary(topLayerSet) : undefined;
+  const topLayerSet = layerSetFor(elements, topLayerSetId, opts);
+  const topThermal = topLayerSet ? assemblyThermalSummary(topLayerSet, { elements }) : undefined;
   const topRawU = topEl ? readFirstValue(elements, topEl, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const topRawR = topEl ? readFirstValue(elements, topEl, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
 

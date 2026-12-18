@@ -4,8 +4,8 @@ import {
   MATERIAL_ID_KEY,
   assemblyMissingLayerWords,
   lengthText,
-  materialLayerSetCatalogue,
-  materialOf,
+  materialIn,
+  layerSetIn,
   unitSystemOf,
   type AnalyticalSurface,
   type AssemblyMissingLayer,
@@ -43,6 +43,11 @@ export const DEFAULT_INTERIOR_FLOOR_R_SI = 0.65;
 const MIN_SPECIFIC_HEAT_J_PER_KG_K = 100;
 /** Above this conductivity a single `material.id` is treated as metal cladding/framing, not a full-thickness mass layer. */
 const MAX_FULL_THICKNESS_CONDUCTIVITY_W_PER_MK = 10;
+/**
+ * EnergyPlus 26.1.0 IDD, Material N5 (Thermal Absorptance) allows (0, 0.99999].
+ * https://github.com/NatLabRockies/EnergyPlus/blob/v26.1.0/idd/Energy%2B.idd.in#L4949-L4953
+ */
+const MAX_THERMAL_ABSORPTANCE = 0.99999;
 /** Minimum residual thermal resistance to emit a separate `Material:NoMass` insulation layer, m²·K/W. */
 const MIN_RESIDUAL_INSULATION_R_SI = 0.02;
 
@@ -175,6 +180,25 @@ export function energyPlusRoughnessOf(roughness?: number): EnergyPlusRoughness {
   return (roughness ?? 0.8) > 0.7 ? "MediumRough" : "MediumSmooth";
 }
 
+const absorptance = (reflectance: number | undefined, fallback: number): number =>
+  reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - reflectance)), 3) : fallback;
+
+/**
+ * EnergyPlus surface absorptances of a material: solar from its solar
+ * reflectance (a cool roof's rated figure) when it has one, else from its
+ * visible reflectance; visible from its visible reflectance; thermal from
+ * its rated thermal emittance, else 0.9. A material with none of these keeps
+ * the earlier defaults (0.7 / 0.7 / 0.9).
+ */
+function surfaceAbsorptances(mat: MaterialDef): { readonly solarAbs: number; readonly visibleAbs: number; readonly thermalAbs: number } {
+  const visibleAbs = absorptance(mat.reflectance, 0.7);
+  const solarAbs = mat.solarReflectance !== undefined ? absorptance(mat.solarReflectance, 0.7) : visibleAbs;
+  // Keep the rated precision. Rounding can turn a valid emittance into 0 or 1.
+  const emittance = mat.thermalEmittance ?? 0.9;
+  const thermalAbs = emittance > 0 ? Math.min(emittance, MAX_THERMAL_ABSORPTANCE) : 0.05;
+  return { solarAbs, visibleAbs, thermalAbs };
+}
+
 /**
  * Extract validated mass-bearing thermal properties from a kernel `MaterialDef`.
  * Returns null unless the material specifies all three physical properties needed
@@ -189,15 +213,15 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
   if (k === null || rho === null || cp === null || cp < MIN_SPECIFIC_HEAT_J_PER_KG_K) {
     return null;
   }
-  const solarAbs = mat.reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - mat.reflectance)), 3) : 0.7;
+  const { solarAbs, visibleAbs, thermalAbs } = surfaceAbsorptances(mat);
   return {
     material: mat,
     conductivityWPerMK: roundN(k, 4),
     densityKgPerM3: roundN(rho, 1),
     specificHeatJPerKgK: roundN(cp, 1),
     solarAbsorptance: solarAbs,
-    visibleAbsorptance: solarAbs,
-    thermalAbsorptance: 0.9,
+    visibleAbsorptance: visibleAbs,
+    thermalAbsorptance: thermalAbs,
     roughness: energyPlusRoughnessOf(mat.roughness),
   };
 }
@@ -233,6 +257,15 @@ export function resolveSurfaceAuthoredMaterialId(
 }
 
 /**
+ * The caller's catalogue first, else the model's own project layer set
+ * (`project.…`). An add-on's registered set still needs the catalogue, as
+ * before, so authored R/U values on those types keep deciding the default compile.
+ */
+function layerSetOfSurface(model: Pick<ModelState, "elements">, id: string, layerSets?: ReadonlyMap<string, MaterialLayerSet>): MaterialLayerSet | undefined {
+  return layerSetIn(model.elements, id, undefined, layerSets) ?? undefined;
+}
+
+/**
  * Resolve structural thickness (mm) for an analytical surface from:
  * 1. Its `MaterialLayerSet` total layer thickness (when provided)
  * 2. Direct `surface.thicknessMm` (if present)
@@ -245,8 +278,8 @@ export function resolveSurfaceThicknessMm(
   surface: AnalyticalSurface,
   layerSets?: ReadonlyMap<string, MaterialLayerSet>,
 ): number | null {
-  if (surface.materialLayerSetId && layerSets) {
-    const set = layerSets.get(surface.materialLayerSetId);
+  if (surface.materialLayerSetId) {
+    const set = layerSetOfSurface(model, surface.materialLayerSetId, layerSets);
     if (set && set.layers.length > 0) {
       let sum = 0;
       for (const l of set.layers) {
@@ -436,8 +469,8 @@ export function resolveSurfaceThermalAssembly(
   // 1. Declared MaterialLayerSet
   if (surface.materialLayerSetId) {
     const setId = surface.materialLayerSetId;
-    const set = (opts?.layerSets ?? materialLayerSetCatalogue()).get(setId);
-    const layered = set ? resolveLayerSetLayers(set) : null;
+    const set = layerSetOfSurface(model, setId, opts?.layerSets);
+    const layered = set ? resolveLayerSetLayers(set, model.elements) : null;
     if (!set || !layered || layered.missing.length > 0 || layered.layers.length === 0) {
       const missing = layered?.missing ?? [];
       const issue = !set
@@ -477,7 +510,7 @@ export function resolveSurfaceThermalAssembly(
 
   // 2. Authored material.id with full physical thermal-mass properties + known thickness
   const authoredMatId = resolveSurfaceAuthoredMaterialId(model, surface);
-  const catalogMat = authoredMatId ? materialOf(authoredMatId) : null;
+  const catalogMat = authoredMatId ? materialIn(model.elements, authoredMatId) : null;
   // A metal (k above 10 W/(m·K)) is sheet cladding or framing, never a solid layer across the
   // whole element thickness: it does not make the element a full-thickness mass layer.
   const fullThicknessMat = catalogMat && (catalogMat.thermalConductivityWPerMK ?? 0) <= MAX_FULL_THICKNESS_CONDUCTIVITY_W_PER_MK ? catalogMat : null;
@@ -635,7 +668,7 @@ function layeredAssembly(
  * warning); one with no conductivity or no registered material is listed in
  * `missing` and emits nothing.
  */
-export function resolveLayerSetLayers(set: MaterialLayerSet): {
+export function resolveLayerSetLayers(set: MaterialLayerSet, elements?: ModelState["elements"]): {
   readonly layers: readonly ResolvedThermalMassLayer[];
   readonly missing: readonly AssemblyMissingLayer[];
   readonly warnings: readonly string[];
@@ -645,7 +678,7 @@ export function resolveLayerSetLayers(set: MaterialLayerSet): {
   const warnings: string[] = [];
   set.layers.forEach((layer, i) => {
     if (!(layer.thicknessMm > 0)) return;
-    const mat = materialOf(layer.materialId);
+    const mat = materialIn(elements, layer.materialId);
     const k = positiveFinite(mat?.thermalConductivityWPerMK);
     if (!mat || k === null) {
       missing.push({ layer: i + 1, materialId: layer.materialId, thicknessMm: layer.thicknessMm, missing: mat ? "thermalConductivityWPerMK" : "material" });

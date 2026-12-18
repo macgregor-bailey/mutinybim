@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { materialLayerSetCatalogue, materialOf } from "../materials";
+import { layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -44,7 +44,8 @@ export function layerSetThicknessMm(set: MaterialLayerSet): number {
 /**
  * The layer set an element uses: its own `material.layer_set` value, else its
  * type's (an element-core type, or a part type's type values), looked up in
- * `catalogue`. Null when it names none or the catalogue doesn't have it.
+ * `catalogue`, then among the model's own project layer sets
+ * (`materials/project.ts`). Null when it names none or neither has it.
  */
 export function layerSetOf(
   elements: Readonly<Record<string, BimElement>>,
@@ -60,7 +61,7 @@ export function layerSetOf(
       if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
     }
   }
-  return typeof ref === "string" ? (catalogue.get(ref) ?? null) : null;
+  return layerSetIn(elements, ref, undefined, catalogue);
 }
 
 /** ISO 6946 / ASHRAE steady-state thermal summary for a layered building-envelope assembly. */
@@ -105,10 +106,11 @@ const R_SE_EXTERIOR = 0.04;
  * `@permitzip/bim-units` (`thermal_resistance_area`). A layer with no
  * conductivity makes the result incomplete: R and U are null and the layer is
  * listed, so no caller reports a resistance the layers do not support.
+ * Pass elements to include the project materials alongside registered materials.
  */
 export function assemblyThermalSummary(
   set: MaterialLayerSet,
-  opts?: { readonly includeAirFilms?: boolean },
+  opts?: { readonly includeAirFilms?: boolean; readonly elements?: Readonly<Record<string, BimElement>> },
 ): AssemblyThermalSummary {
   const includeFilms = opts?.includeAirFilms ?? true;
   let rSi = includeFilms ? R_SI_INTERIOR + R_SE_EXTERIOR : 0;
@@ -118,7 +120,7 @@ export function assemblyThermalSummary(
   set.layers.forEach((layer, i) => {
     totalThicknessMm += layer.thicknessMm;
     if (layer.thicknessMm <= 0) return;
-    const mat = materialOf(layer.materialId);
+    const mat = materialIn(opts?.elements, layer.materialId);
     const k = mat?.thermalConductivityWPerMK;
     if (typeof k === "number" && Number.isFinite(k) && k > 0) {
       rSi += (layer.thicknessMm / 1000) / k;

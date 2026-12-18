@@ -3,7 +3,7 @@
 import {
   describePlanOrientation,
   elementsOfKind,
-  materialOf,
+  materialIn,
   parseThermalTextValue,
   planAzimuthFromNormal,
   siteBarometricPressurePa,
@@ -593,7 +593,7 @@ function resolveSurfaceThermalMetrics(
 const MASS_CLASS_MATERIAL_CATEGORIES: ReadonlySet<string> = new Set(["wall", "structure", "floor"]);
 
 /** Areal mass (kg/m²) and heat capacity (J/(m²·K)) that classify an assembly as mass for the IECC tables. */
-function massClassOf(a: ResolvedSurfaceThermalAssembly | undefined): { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number } {
+function massClassOf(elements: ModelState["elements"], a: ResolvedSurfaceThermalAssembly | undefined): { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number } {
   let kgPerM2 = 0;
   let heatCapacityJPerM2K = 0;
   const fromLayerSet = Boolean(a?.layerSetId) && a?.thermalMassMode === "layered_mass";
@@ -601,7 +601,7 @@ function massClassOf(a: ResolvedSurfaceThermalAssembly | undefined): { readonly 
     const rho = (l.epObject as { readonly density?: unknown }).density;
     if (l.kind !== "material" || typeof rho !== "number" || l.thicknessM === undefined) continue;
     if (!fromLayerSet) {
-      const category = l.materialId ? materialOf(l.materialId)?.category : undefined;
+      const category = l.materialId ? materialIn(elements, l.materialId)?.category : undefined;
       if (!category || !MASS_CLASS_MATERIAL_CATEGORIES.has(category)) continue;
     }
     kgPerM2 += rho * l.thicknessM;
@@ -1164,7 +1164,7 @@ export function extractThermalEnvelopeAndAssumptions(
         source: wallSource,
         thermalMassMode: glass ? (wallSource === "ASHRAE Default" ? "default" : "no_mass") : metrics.thermalMassMode,
         heatCapacityJPerM2K: glass ? 0 : metrics.heatCapacityJPerM2K,
-        ...(glass ? {} : { massClass: massClassOf(resolvedAssembly) }),
+        ...(glass ? {} : { massClass: massClassOf(model.elements, resolvedAssembly) }),
         isGlazedDoor: false,
       });
 

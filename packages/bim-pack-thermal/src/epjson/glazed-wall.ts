@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  materialLayerSetCatalogue,
-  materialOf,
+  layerSetIn,
+  materialIn,
   parseThermalTextValue,
   type AnalyticalSurface,
   type BimElement,
@@ -41,11 +41,11 @@ function typeOf(model: Pick<ModelState, "elements">, el: BimElement | undefined)
 
 function glazingMaterialShgc(model: Pick<ModelState, "elements">, surface: AnalyticalSurface): { shgc?: number; vt?: number } {
   const matId = resolveSurfaceAuthoredMaterialId(model, surface);
-  const mat = matId ? materialOf(matId) : null;
+  const mat = matId ? materialIn(model.elements, matId) : null;
   if (mat?.category === "glazing" && typeof mat.shgc === "number") return { shgc: mat.shgc, ...(mat.visibleTransmittance !== undefined ? { vt: mat.visibleTransmittance } : {}) };
-  const set = surface.materialLayerSetId ? materialLayerSetCatalogue().get(surface.materialLayerSetId) : undefined;
+  const set = surface.materialLayerSetId ? layerSetIn(model.elements, surface.materialLayerSetId) : undefined;
   for (const l of set?.layers ?? []) {
-    const m = materialOf(l.materialId);
+    const m = materialIn(model.elements, l.materialId);
     if (m?.category === "glazing" && typeof m.shgc === "number") return { shgc: m.shgc, ...(m.visibleTransmittance !== undefined ? { vt: m.visibleTransmittance } : {}) };
   }
   return {};
