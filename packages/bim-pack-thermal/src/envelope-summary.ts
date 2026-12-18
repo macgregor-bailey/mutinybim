@@ -3,6 +3,7 @@
 import {
   describePlanOrientation,
   elementsOfKind,
+  materialOf,
   parseThermalTextValue,
   planAzimuthFromNormal,
   siteBarometricPressurePa,
@@ -43,6 +44,19 @@ import {
   type ResolvedSurfaceThermalAssembly,
   type ThermalMassMode,
 } from "./epjson/compiler";
+import { resolveSiteClimate, type ResolvedSiteClimate, type SiteClimateSource } from "./climate";
+import {
+  ashrae901LimitSet,
+  iecc2021EnvelopeLimits,
+  isMassAssembly,
+  type EnvelopeCodeBasis,
+  type EnvelopeCodeLimitSet,
+  type EnvelopeOccupancy,
+  type IeccFloorClass,
+  type IeccRoofClass,
+  type IeccWallClass,
+} from "./code-limits";
+import { glazedWallFenestration } from "./epjson/glazed-wall";
 
 /**
  * ASHRAE 90.1 / 183 / 62.1 Building Envelope & HVAC Load Basis extractor,
@@ -117,9 +131,23 @@ const ASHRAE_90_1_LIMITS_BY_ZONE: Readonly<Record<string, Ashrae901ClimateLimits
   "8": { climateZone: "8", extWallMaxUIp: 0.037, roofMaxUIp: 0.028, slabMaxUIp: 0.060, windowMaxUIp: 0.26, windowMaxShgc: 0.40, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.63, maxWwrPct: 40 },
 };
 
+/** The 90.1 table key for a zone ("7A" and "7B" read the "7" row). Null when the table has none. */
+function ashrae901ZoneKey(rawZone: string): string | null {
+  const key = rawZone.trim().toUpperCase();
+  if (ASHRAE_90_1_LIMITS_BY_ZONE[key]) return key;
+  const digit = key.charAt(0);
+  if ((digit === "7" || digit === "8") && ASHRAE_90_1_LIMITS_BY_ZONE[digit]) return digit;
+  return null;
+}
+
+/**
+ * ASHRAE 90.1-2019 nonresidential limits for a zone. A zone the table has no
+ * row for reads the 4A row; use `resolveSiteClimate` first so that is never
+ * silent (the envelope summary reports the zone and where it came from).
+ */
 export function ashrae901LimitsForClimateZone(rawZone?: string): Ashrae901ClimateLimits {
-  const key = (rawZone ?? "4A").trim().toUpperCase();
-  return ASHRAE_90_1_LIMITS_BY_ZONE[key] ?? ASHRAE_90_1_LIMITS_BY_ZONE["4A"]!;
+  const key = rawZone ? ashrae901ZoneKey(rawZone) : null;
+  return ASHRAE_90_1_LIMITS_BY_ZONE[key ?? "4A"]!;
 }
 
 export interface EnvelopeAssemblySummaryRow {
@@ -154,7 +182,14 @@ export interface EnvelopeAssemblySummaryRow {
   readonly thermalMassMode: ThermalMassMode;
   /** Area-weighted areal heat capacity across mass-bearing layers, J/(m²·K) (0 for massless / glazing / default). */
   readonly heatCapacityJPerM2K: number;
+  /** The ASHRAE 90.1-2019 limit for this row, whatever basis `compliance` uses. */
   readonly ashrae901Limit: string;
+  /** The code `compliance` was checked against (`codeBasis` option; default ASHRAE 90.1-2019). */
+  readonly codeBasis: EnvelopeCodeBasis;
+  /** The limit `compliance` compares against, in words, e.g. "U<=0.151 (mass wall)". */
+  readonly codeLimit: string;
+  /** IECC assembly class the limit was read for (mass / wood-framed and other / insulation above deck ...). */
+  readonly codeClass?: string;
   /** The existing comparison passed only because of the software tolerance. */
   readonly usedComparisonTolerance?: true;
   readonly compliance: EnvelopeComplianceStatus;
@@ -222,7 +257,10 @@ export interface EnvelopeTotalsSummary {
   readonly conditionedFloorFt2: number;
   readonly conditionedFloorM2: number;
   readonly overallWwrPct: number;
+  /** Whether `overallWwrPct` is within `maxWwrPct` of the selected code basis. */
   readonly wwrCompliant: boolean;
+  /** The vertical fenestration limit used, % of gross above-grade wall (ASHRAE 90.1: 40; IECC 2021: 30, or 40 with daylight-responsive controls). */
+  readonly maxWwrPct: number;
   readonly avgWallUIp: number;
   readonly avgWallRIp: number;
   readonly avgRoofUIp: number;
@@ -298,6 +336,14 @@ export interface ThermalSimulationBasisSummary {
   readonly barometricPressureKPa: number;
   readonly barometricPressurePsia: number;
   readonly climateZone: string;
+  /** Where `climateZone` came from (authored, override, weather station, nearest reference station, or the assumed default). */
+  readonly climateZoneSource: SiteClimateSource;
+  /** Set unless the zone was authored or overridden: show it beside every limit and load. */
+  readonly climateZoneWarning?: string;
+  /** True when `latitudeDeg`/`longitudeDeg` are placeholders because the site has no location. */
+  readonly locationAssumed: boolean;
+  /** The code basis and limits `compliance` was checked against. */
+  readonly codeLimits: EnvelopeCodeLimitSet;
   /** Authoritative geographic rotation driving EnergyPlus `Building.north_axis` (deg). */
   readonly trueNorthDeg: number;
   /** Display label for the model +Y Plan North axis (default "Plan North"). */
@@ -340,6 +386,18 @@ export interface ThermalEnvelopeSummaryOptions extends EpJsonCompileOptions {
   readonly sourcePrecision?: boolean;
   /** Optional scope filter by space id set (used by zone/level-scoped block tables). */
   readonly spaceIds?: ReadonlySet<string>;
+  /** Code the compliance column checks against (default `"ashrae_90_1_2019"`). ASHRAE 90.1 limits stay on every row as `ashrae901Limit`. */
+  readonly codeBasis?: EnvelopeCodeBasis;
+  /** IECC column: `"group_r"` (residential Group R) or `"all_other"` (default, with a warning when IECC is selected). */
+  readonly occupancy?: EnvelopeOccupancy;
+  /** Check against this climate zone instead of the site's (reported as source "override"). */
+  readonly climateZone?: string;
+  /** IECC wall row for walls that are not mass walls (default `"wood_framed_and_other"`). Mass walls are found from the assembly. */
+  readonly framedWallClass?: Exclude<IeccWallClass, "mass">;
+  /** IECC roof row (default `"insulation_above_deck"`). */
+  readonly roofClass?: IeccRoofClass;
+  /** The building has daylight-responsive controls (IECC C402.4.1.1: 40 % WWR in climate zones 0 to 6). */
+  readonly daylightResponsiveControls?: boolean;
 }
 
 function roundN(v: number, digits: number): number {
@@ -471,12 +529,22 @@ function resolveSurfaceThermalMetrics(
   const thermalMassMode: ThermalMassMode = resolvedAssembly?.thermalMassMode ?? (isDefault ? "default" : "no_mass");
   const heatCapacityJPerM2K = resolvedAssembly?.heatCapacityJPerM2K ?? 0;
 
+  // The compiled construction came from the wall's layer set: report exactly what EnergyPlus gets.
+  if (resolvedAssembly?.layerSetId && resolvedAssembly.thermalMassMode !== "default" && !resolvedAssembly.authoredTarget && resolvedAssembly.thermalMassMode === "layered_mass") {
+    return {
+      uSi: resolvedAssembly.uValueWPerM2K,
+      rSi: resolvedAssembly.totalRSiM2KPerW,
+      source: "Layer Set",
+      thermalMassMode,
+      heatCapacityJPerM2K,
+    };
+  }
   if (s.uValue?.parsedNumericSi !== undefined && s.uValue.parsedNumericSi > 0) {
     const uSi = s.uValue.parsedNumericSi;
     return {
       uSi,
       rSi: 1 / uSi,
-      source: s.materialLayerSetId ? "Layer Set" : "Authored",
+      source: "Authored",
       thermalMassMode,
       heatCapacityJPerM2K,
     };
@@ -486,17 +554,7 @@ function resolveSurfaceThermalMetrics(
     return {
       uSi: 1 / totalR,
       rSi: totalR,
-      source: s.materialLayerSetId ? "Layer Set" : "Authored",
-      thermalMassMode,
-      heatCapacityJPerM2K,
-    };
-  }
-  if (s.assemblyThermal && s.assemblyThermal.rSiM2KPerW > 0) {
-    const totalR = s.assemblyThermal.rSiM2KPerW;
-    return {
-      uSi: 1 / totalR,
-      rSi: totalR,
-      source: "Layer Set",
+      source: "Authored",
       thermalMassMode,
       heatCapacityJPerM2K,
     };
@@ -505,7 +563,7 @@ function resolveSurfaceThermalMetrics(
     return {
       uSi: resolvedAssembly.uValueWPerM2K,
       rSi: resolvedAssembly.totalRSiM2KPerW,
-      source: resolvedAssembly.thermalMassMode === "layered_mass" ? "Layer Set" : "Authored",
+      source: resolvedAssembly.thermalMassMode === "layered_mass" && !resolvedAssembly.authoredTarget ? "Layer Set" : "Authored",
       thermalMassMode,
       heatCapacityJPerM2K,
     };
@@ -518,10 +576,113 @@ function resolveSurfaceThermalMetrics(
   return {
     uSi: 1 / totalR,
     rSi: totalR,
-    source: isDefault ? "ASHRAE Default" : "Layer Set",
+    source: isDefault ? "ASHRAE Default" : "Authored",
     thermalMassMode,
     heatCapacityJPerM2K,
   };
+}
+
+/** Areal mass of the mass-bearing layers of a compiled assembly, kg/m². */
+/**
+ * Material categories whose mass counts toward the IECC C402.2.2 mass-wall /
+ * mass-floor test when an assembly has no layer set: masonry, concrete, stone
+ * and plaster. Without a layer set the compiler fills the whole wall thickness
+ * with the one authored material, so a wood, metal or finish cladding would
+ * otherwise read as a solid mass wall.
+ */
+const MASS_CLASS_MATERIAL_CATEGORIES: ReadonlySet<string> = new Set(["wall", "structure", "floor"]);
+
+/** Areal mass (kg/m²) and heat capacity (J/(m²·K)) that classify an assembly as mass for the IECC tables. */
+function massClassOf(a: ResolvedSurfaceThermalAssembly | undefined): { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number } {
+  let kgPerM2 = 0;
+  let heatCapacityJPerM2K = 0;
+  const fromLayerSet = Boolean(a?.layerSetId) && a?.thermalMassMode === "layered_mass";
+  for (const l of a?.layers ?? []) {
+    const rho = (l.epObject as { readonly density?: unknown }).density;
+    if (l.kind !== "material" || typeof rho !== "number" || l.thicknessM === undefined) continue;
+    if (!fromLayerSet) {
+      const category = l.materialId ? materialOf(l.materialId)?.category : undefined;
+      if (!category || !MASS_CLASS_MATERIAL_CATEGORIES.has(category)) continue;
+    }
+    kgPerM2 += rho * l.thicknessM;
+    heatCapacityJPerM2K += l.heatCapacityJPerM2K;
+  }
+  return { kgPerM2, heatCapacityJPerM2K };
+}
+
+const WALL_CLASS_WORDS: Readonly<Record<IeccWallClass, string>> = {
+  mass: "mass wall",
+  metal_building: "metal building wall",
+  metal_framed: "metal-framed wall",
+  wood_framed_and_other: "wood-framed and other wall",
+};
+const ROOF_CLASS_WORDS: Readonly<Record<IeccRoofClass, string>> = {
+  insulation_above_deck: "insulation entirely above deck",
+  metal_building: "metal building roof",
+  attic_and_other: "attic and other",
+};
+const FLOOR_CLASS_WORDS: Readonly<Record<IeccFloorClass, string>> = { mass: "mass floor", joist_framing: "joist/framing floor" };
+
+/** Compare a row against the selected code's limit set. */
+function evaluateCodeCompliance(
+  category: EnvelopeCategory,
+  uIp: number,
+  shgc: number | undefined,
+  source: EnvelopeThermalSource,
+  limits: EnvelopeCodeLimitSet,
+  isGlazedDoor: boolean,
+  classes: { readonly isMass: boolean; readonly framedWallClass: Exclude<IeccWallClass, "mass">; readonly roofClass: IeccRoofClass },
+  tol = 0.002,
+): { readonly limitLabel: string; readonly compliance: EnvelopeComplianceStatus; readonly codeClass?: string } {
+  const iecc = limits.codeBasis === "iecc_2021";
+  const verdict = (limitLabel: string, pass: boolean, codeClass?: string) => ({
+    limitLabel,
+    compliance: (source === "ASHRAE Default" ? "DEFAULT" : pass ? "PASS" : "EXCEEDS") as EnvelopeComplianceStatus,
+    ...(codeClass ? { codeClass } : {}),
+  });
+  if (category === "Exterior Wall") {
+    if (shgc !== undefined) {
+      return verdict(`U<=${limits.windowMaxUIp.toFixed(2)} S<=${limits.windowMaxShgc.toFixed(2)}`, uIp <= limits.windowMaxUIp + tol && shgc <= limits.windowMaxShgc + tol);
+    }
+    const wallClass: IeccWallClass = classes.isMass ? "mass" : classes.framedWallClass;
+    const maxU = limits.wallMaxUIp[wallClass];
+    return iecc
+      ? verdict(`U<=${maxU.toFixed(3)} (${WALL_CLASS_WORDS[wallClass]})`, uIp <= maxU + tol, WALL_CLASS_WORDS[wallClass])
+      : verdict(`U<=${maxU.toFixed(3)}`, uIp <= maxU + tol);
+  }
+  if (category === "Roof") {
+    const maxU = limits.roofMaxUIp[classes.roofClass];
+    return iecc
+      ? verdict(`U<=${maxU.toFixed(3)} (${ROOF_CLASS_WORDS[classes.roofClass]})`, uIp <= maxU + tol, ROOF_CLASS_WORDS[classes.roofClass])
+      : verdict(`U<=${maxU.toFixed(3)}`, uIp <= maxU + tol);
+  }
+  if (category === "Ground Slab") {
+    if (limits.slabMaxUIp === null) {
+      const f = limits.slabMaxFFactorIp;
+      return { limitLabel: f !== undefined ? `F<=${f} (F-factor not computed)` : "F-factor not computed", compliance: "N/A" };
+    }
+    return verdict(`U<=${limits.slabMaxUIp.toFixed(3)}`, uIp <= limits.slabMaxUIp + tol);
+  }
+  if (category === "Exposed Floor") {
+    const floorClass: IeccFloorClass = classes.isMass ? "mass" : "joist_framing";
+    const maxU = limits.floorMaxUIp[floorClass];
+    return iecc
+      ? verdict(`U<=${maxU.toFixed(3)} (${FLOOR_CLASS_WORDS[floorClass]})`, uIp <= maxU + tol, FLOOR_CLASS_WORDS[floorClass])
+      : verdict(`U<=${maxU.toFixed(3)}`, uIp <= maxU + tol);
+  }
+  if (category === "Window / Glazing") {
+    return verdict(`U<=${limits.windowMaxUIp.toFixed(2)} S<=${limits.windowMaxShgc.toFixed(2)}`, uIp <= limits.windowMaxUIp + tol && (shgc ?? 1) <= limits.windowMaxShgc + tol);
+  }
+  if (category === "Skylight") {
+    const maxS = limits.skylightMaxShgc;
+    const label = maxS === null ? `U<=${limits.skylightMaxUIp.toFixed(2)} S: NR` : `U<=${limits.skylightMaxUIp.toFixed(2)} S<=${maxS.toFixed(2)}`;
+    return verdict(label, uIp <= limits.skylightMaxUIp + tol && (maxS === null || (shgc ?? 1) <= maxS + tol));
+  }
+  if (category === "Exterior Door") {
+    const maxU = isGlazedDoor ? limits.entranceDoorMaxUIp : limits.doorMaxUIp;
+    return verdict(`U<=${maxU.toFixed(2)}`, uIp <= maxU + tol);
+  }
+  return { limitLabel: "—", compliance: "N/A" };
 }
 
 function resolveSubSurfaceThermalMetrics(
@@ -726,9 +887,28 @@ export function extractThermalEnvelopeAndAssumptions(
   // Only the final report fields opt out of presentation rounding. Keep all
   // calculations (including the compliance tolerance and WWR checks) unchanged.
   const reportValue = sourcePrecision ? (value: number) => value : roundN;
-  const compiled = compileModelToEpJson(model, opts);
+  const { codeBasis = "ashrae_90_1_2019", occupancy, climateZone: zoneOverride, framedWallClass = "wood_framed_and_other", roofClass = "insulation_above_deck", daylightResponsiveControls, ...compileOpts } = opts;
+  const compiled = compileModelToEpJson(model, compileOpts);
   const site = siteOf(model);
-  const limits = ashrae901LimitsForClimateZone(site.climate?.climateZone);
+  const climate: ResolvedSiteClimate = resolveSiteClimate(model, zoneOverride ? { climateZone: zoneOverride } : undefined);
+  const reportWarnings: string[] = [];
+  if (climate.warning) reportWarnings.push(climate.warning);
+  const limits = ashrae901LimitsForClimateZone(climate.climateZone);
+  if (limits.climateZone !== climate.climateZone && !limits.climateZone.startsWith(climate.climateZone.charAt(0))) {
+    reportWarnings.push(`ASHRAE 90.1 has no row for climate zone "${climate.climateZone}"; its ${limits.climateZone} row is shown.`);
+  }
+  let codeLimits: EnvelopeCodeLimitSet = ashrae901LimitSet(limits);
+  if (codeBasis === "iecc_2021") {
+    const iecc = iecc2021EnvelopeLimits(climate.climateZone, occupancy ?? "all_other");
+    if (iecc) {
+      codeLimits = iecc;
+      if (!occupancy) reportWarnings.push('IECC 2021 occupancy not given; the "all other" column is used. Pass occupancy: "group_r" for residential Group R buildings.');
+    } else {
+      reportWarnings.push(`IECC 2021 has no column for climate zone "${climate.climateZone}"; ASHRAE 90.1-2019 limits are used.`);
+    }
+  }
+  const maxWwrPct =
+    daylightResponsiveControls && codeLimits.maxWwrPctWithDaylightControls !== undefined ? codeLimits.maxWwrPctWithDaylightControls : codeLimits.maxWwrPct;
   const barometricPa = siteBarometricPressurePa(site);
   const defaultCoolingSetpointC = opts.coolingSetpointC ?? DEFAULT_COOLING_SETPOINT_C;
   const defaultHeatingSetpointC = opts.heatingSetpointC ?? DEFAULT_HEATING_SETPOINT_C;
@@ -761,6 +941,8 @@ export function extractThermalEnvelopeAndAssumptions(
     massModeRank: number;
     thermalMassMode: ThermalMassMode;
     isGlazedDoor: boolean;
+    weightedArealMassArea: number;
+    weightedMassClassHeatCapArea: number;
   }
 
   const assemblyMap = new Map<string, AssemblyAcc>();
@@ -801,6 +983,8 @@ export function extractThermalEnvelopeAndAssumptions(
     source: EnvelopeThermalSource;
     thermalMassMode: ThermalMassMode;
     heatCapacityJPerM2K: number;
+    /** What counts toward the IECC mass-assembly test (`massClassOf`). */
+    massClass?: { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number };
     isGlazedDoor: boolean;
   }): void {
     const key = `${sample.category}::${sample.assemblyName}::${sample.epConstructionName}`;
@@ -830,6 +1014,8 @@ export function extractThermalEnvelopeAndAssumptions(
         massModeRank: 0,
         thermalMassMode: sample.thermalMassMode,
         isGlazedDoor: sample.isGlazedDoor,
+        weightedArealMassArea: 0,
+        weightedMassClassHeatCapArea: 0,
       };
       assemblyMap.set(key, acc);
     }
@@ -847,6 +1033,8 @@ export function extractThermalEnvelopeAndAssumptions(
     const areaWeight = Math.max(sample.netAreaM2, sample.grossAreaM2, 1e-4);
     acc.weightedUSiArea += sample.uSi * areaWeight;
     acc.weightedHeatCapArea += sample.heatCapacityJPerM2K * areaWeight;
+    acc.weightedArealMassArea += (sample.massClass?.kgPerM2 ?? 0) * areaWeight;
+    acc.weightedMassClassHeatCapArea += (sample.massClass?.heatCapacityJPerM2K ?? 0) * areaWeight;
     if (sample.shgc !== undefined) {
       acc.weightedShgcArea += sample.shgc * areaWeight;
       acc.hasShgc = true;
@@ -951,47 +1139,43 @@ export function extractThermalEnvelopeAndAssumptions(
       const subTotalM2 = subWindowM2 + subDoorM2;
       const netM2 = Math.max(0, s.grossAreaM2 - subTotalM2);
 
-      // Curtain-wall elements act as vertical fenestration when SHGC is authored on the wall type itself.
-      const wallEl = s.sourceElementId ? model.elements[s.sourceElementId] : undefined;
-      const wallType = wallEl && "typeId" in wallEl && typeof wallEl.typeId === "string" ? model.elements[wallEl.typeId] : undefined;
-      const wallTypeVals = wallType && "values" in wallType ? (wallType.values as Record<string, unknown> | undefined) : undefined;
-      const wallFn = String(
-        (wallEl && "values" in wallEl ? (wallEl.values as Record<string, unknown> | undefined)?.["architecture.wall_function"] : undefined) ??
-          wallTypeVals?.["architecture.wall_function"] ??
-          "",
-      ).toUpperCase();
-      const rawWallShgc =
-        (wallEl && "values" in wallEl ? (wallEl.values as Record<string, unknown> | undefined)?.["architecture.shgc"] : undefined) ??
-        wallTypeVals?.["architecture.shgc"];
-      const parsedWallShgc = parseThermalTextValue(rawWallShgc, "shgc");
-      const isCurtainWall = cat === "Exterior Wall" && (wallFn === "CURTAIN" || parsedWallShgc.parsedNumericSi !== undefined);
-      const effectiveWallShgc = isCurtainWall ? (parsedWallShgc.parsedNumericSi ?? DEFAULT_WINDOW_SHGC) : undefined;
+      // A glass wall (curtain-wall function, glazing material or layer set, or an SHGC on the
+      // wall) is vertical fenestration: its own row with the glazing's U and SHGC, counted in WWR.
+      const isCurtainWall = cat === "Exterior Wall" && s.glazedWall !== undefined;
+      const glass = isCurtainWall ? glazedWallFenestration(model, s) : undefined;
+      const effectiveWallShgc = glass?.shgc;
+      const rowCategory: EnvelopeCategory = isCurtainWall ? "Window / Glazing" : cat;
+      const wallU = glass ? glass.uSi : metrics.uSi;
+      const wallSource: EnvelopeThermalSource = glass ? (glass.uSource === "authored" || glass.shgcSource === "authored" ? "Authored" : "ASHRAE Default") : metrics.source;
+      const glassConst = isCurtainWall ? compiled.subSurfaceConstructionNames.get(`${s.id}:glazing`) : undefined;
 
       addAssemblySample({
-        category: cat,
+        category: rowCategory,
         assemblyName,
-        epConstructionName: epConst,
+        epConstructionName: glassConst ?? epConst,
         orientation: ori,
         ...(resolvedOri.bearing ? { bearing: resolvedOri.bearing } : {}),
         grossAreaM2: s.grossAreaM2,
         openingAreaM2: subTotalM2,
         netAreaM2: netM2,
-        uSi: metrics.uSi,
+        uSi: wallU,
         shgc: effectiveWallShgc,
-        source: metrics.source,
-        thermalMassMode: metrics.thermalMassMode,
-        heatCapacityJPerM2K: metrics.heatCapacityJPerM2K,
+        ...(glass ? { visibleTransmittance: glass.visibleTransmittance } : {}),
+        source: wallSource,
+        thermalMassMode: glass ? (wallSource === "ASHRAE Default" ? "default" : "no_mass") : metrics.thermalMassMode,
+        heatCapacityJPerM2K: glass ? 0 : metrics.heatCapacityJPerM2K,
+        ...(glass ? {} : { massClass: massClassOf(resolvedAssembly) }),
         isGlazedDoor: false,
       });
 
       surfaceDetails.push({
         surfaceId: s.id,
         spaceId: sp.spaceId,
-        category: cat,
+        category: rowCategory,
         assemblyName,
-        epConstructionName: epConst,
-        thermalMassMode: metrics.thermalMassMode,
-        heatCapacityJPerM2K: roundN(metrics.heatCapacityJPerM2K, 1),
+        epConstructionName: glassConst ?? epConst,
+        thermalMassMode: glass ? "no_mass" : metrics.thermalMassMode,
+        heatCapacityJPerM2K: glass ? 0 : roundN(metrics.heatCapacityJPerM2K, 1),
         planOrientation: ori,
         ...(resolvedOri.bearing
           ? {
@@ -1005,9 +1189,9 @@ export function extractThermalEnvelopeAndAssumptions(
         orientationDisplayLabel: resolvedOri.displayLabel,
         grossAreaM2: roundN(s.grossAreaM2, 3),
         netAreaM2: roundN(netM2, 3),
-        uValueSi: roundN(metrics.uSi, 4),
-        rValueSi: roundN(metrics.rSi, 3),
-        thermalSource: metrics.source,
+        uValueSi: roundN(wallU, 4),
+        rValueSi: roundN(1 / wallU, 3),
+        thermalSource: wallSource,
       });
 
       const oriBucket = orientAcc.get(ori)!;
@@ -1024,7 +1208,7 @@ export function extractThermalEnvelopeAndAssumptions(
         grossExteriorWallM2 += s.grossAreaM2;
         if (isCurtainWall) {
           glazingM2 += netM2;
-          glazingUaWPerK += metrics.uSi * netM2;
+          glazingUaWPerK += wallU * netM2;
           glazingShgcArea += (effectiveWallShgc ?? DEFAULT_WINDOW_SHGC) * netM2;
         } else {
           netOpaqueWallM2 += netM2;
@@ -1036,7 +1220,7 @@ export function extractThermalEnvelopeAndAssumptions(
       } else if (cat === "Ground Slab" || cat === "Exposed Floor") {
         groundSlabM2 += netM2;
       }
-      totalUaWPerK += metrics.uSi * netM2;
+      totalUaWPerK += wallU * netM2;
     }
 
     const spaceEl = model.elements[sp.spaceId];
@@ -1099,11 +1283,17 @@ export function extractThermalEnvelopeAndAssumptions(
       const rIp = rSi * R_SI_TO_IP;
       const shgc = acc.hasShgc ? roundN(acc.weightedShgcArea / denom, 2) : undefined;
       const visibleTransmittance = acc.hasVt ? roundN(acc.weightedVtArea / denom, 2) : undefined;
-      const check = evaluateAshrae901Compliance(acc.category, uIp, shgc, acc.thermalSource, limits, acc.isGlazedDoor);
+      const ashrae = evaluateAshrae901Compliance(acc.category, uIp, shgc, acc.thermalSource, limits, acc.isGlazedDoor);
+      const classes = {
+        isMass: isMassAssembly(acc.weightedArealMassArea / denom, acc.weightedMassClassHeatCapArea / denom),
+        framedWallClass,
+        roofClass,
+      };
+      const check = evaluateCodeCompliance(acc.category, uIp, shgc, acc.thermalSource, codeLimits, acc.isGlazedDoor, classes);
       // Compare raw values before rounding the display. A tolerance used by
       // the software does not establish an allowance in the adopted code.
       const usedTolerance = check.compliance === "PASS" &&
-        evaluateAshrae901Compliance(acc.category, uIp, shgc, acc.thermalSource, limits, acc.isGlazedDoor, 0).compliance === "EXCEEDS";
+        evaluateCodeCompliance(acc.category, uIp, shgc, acc.thermalSource, codeLimits, acc.isGlazedDoor, classes, 0).compliance === "EXCEEDS";
       if (check.compliance === "PASS") passCount += 1;
       else if (check.compliance === "EXCEEDS") exceedsCount += 1;
       else if (check.compliance === "DEFAULT") defaultCount += 1;
@@ -1139,7 +1329,10 @@ export function extractThermalEnvelopeAndAssumptions(
         thermalSource: acc.thermalSource,
         thermalMassMode: acc.thermalMassMode,
         heatCapacityJPerM2K,
-        ashrae901Limit: check.limitLabel,
+        ashrae901Limit: ashrae.limitLabel,
+        codeBasis: codeLimits.codeBasis,
+        codeLimit: check.limitLabel,
+        ...(check.codeClass ? { codeClass: check.codeClass } : {}),
         compliance: check.compliance,
         ...(usedTolerance ? { usedComparisonTolerance: true as const } : {}),
       };
@@ -1204,7 +1397,8 @@ export function extractThermalEnvelopeAndAssumptions(
     conditionedFloorFt2: roundN(conditionedFloorM2 * M2_TO_FT2, 1),
     conditionedFloorM2: roundN(conditionedFloorM2, 2),
     overallWwrPct,
-    wwrCompliant: overallWwrPct <= limits.maxWwrPct,
+    wwrCompliant: overallWwrPct <= maxWwrPct,
+    maxWwrPct,
     avgWallUIp: reportValue(avgWallUSi * U_SI_TO_IP, 3),
     avgWallRIp: avgWallUSi > 0 ? roundN((1 / avgWallUSi) * R_SI_TO_IP, 1) : 0,
     avgRoofUIp: roundN(avgRoofUSi * U_SI_TO_IP, 3),
@@ -1231,10 +1425,14 @@ export function extractThermalEnvelopeAndAssumptions(
     siteLabel: site.location?.label ?? site.climate?.stationName ?? "Site Location",
     latitudeDeg: roundN(site.location?.latitudeDeg ?? 37.54, 4),
     longitudeDeg: roundN(site.location?.longitudeDeg ?? -77.43, 4),
+    locationAssumed: !site.location,
     elevationFt: reportValue(((site.location?.elevationMm ?? 0) / 1000) * M_TO_FT, 0),
     barometricPressureKPa: reportValue(barometricPa / 1000, 2),
     barometricPressurePsia: roundN(barometricPa / 6894.757, 2),
-    climateZone: limits.climateZone,
+    climateZone: climate.climateZone,
+    climateZoneSource: climate.source,
+    ...(climate.warning ? { climateZoneWarning: climate.warning } : {}),
+    codeLimits: { ...codeLimits, maxWwrPct },
     trueNorthDeg: roundN(site.trueNorthDeg, 2),
     planNorthLabel: site.planNorthLabel?.trim() || "Plan North",
     isRotatedFromTrueNorth: Math.abs(site.trueNorthDeg) > 0.05,
@@ -1263,7 +1461,7 @@ export function extractThermalEnvelopeAndAssumptions(
     totals,
     spaceAssumptions,
     simulationBasis,
-    warnings: compiled.warnings,
+    warnings: [...new Set([...reportWarnings, ...compiled.warnings])],
     compiled,
   };
 }
