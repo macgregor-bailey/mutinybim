@@ -21,16 +21,20 @@ const caller = (readable: (id: string) => boolean): PrincipalLineage => {
   return { lineageId: "main", rights: new Map(), rightsOf: rightsOf as PrincipalLineage["rightsOf"] };
 };
 
-async function unifiedSet() {
+async function unifiedSet(parentAware = true) {
   const registry = new InMemoryBranchRegistry();
   const unified = await registry.create({ baseModelId: "site-1", name: "Unified set", baseRevision: 3, createdBy: "u-avery" });
   const plumbing = await registry.createChild({ parent: unified, name: "Plumbing", baseRevision: 5, createdBy: "u-avery" });
-  const service = new BranchService({ modelId: "site-1", registry, history });
+  const unavailable = async (): Promise<never> => { throw new Error("Listing must not read or edit branch content."); };
+  const service = new BranchService({
+    modelId: "site-1", registry, history,
+    ...(parentAware ? { mergeInto: { line: unavailable, land: unavailable } } : {}),
+  });
   return { registry, unified, plumbing, service };
 }
 
-const listOf = async (service: BranchService, lineage?: PrincipalLineage): Promise<readonly BranchRef[]> => {
-  const answer = await service.handle({ type: "branch_list", requestId: "l1" }, { actorId: "u-avery", canWrite: true, ...(lineage ? { lineage } : {}) });
+const listOf = async (service: BranchService, lineage?: PrincipalLineage, includeNested = true): Promise<readonly BranchRef[]> => {
+  const answer = await service.handle({ type: "branch_list", requestId: "l1", includeNested }, { actorId: "u-avery", canWrite: true, ...(lineage ? { lineage } : {}) });
   if (answer.type !== "branches") throw new Error(JSON.stringify(answer));
   return answer.branches;
 };
@@ -49,6 +53,18 @@ describe("a branch of a branch is listed and addressable", () => {
   it("lists it the same way without per-copy rights (the control)", async () => {
     const { unified, plumbing, service } = await unifiedSet();
     expect((await listOf(service)).find((b) => b.branchId === plumbing.branchId)).toMatchObject({ parentBranchId: unified.branchId });
+  });
+
+  it("keeps a directly granted child out of the list when its parent is private", async () => {
+    const { unified, service } = await unifiedSet();
+    expect(await listOf(service, caller(id => id !== unified.branchId))).toEqual([]);
+  });
+
+  it("requires both peers to support nested branches before returning child lineages", async () => {
+    const { service } = await unifiedSet();
+    const legacy = await unifiedSet(false);
+    expect((await listOf(service, caller(() => true), false)).map(b => b.name)).toEqual(["Unified set"]);
+    expect((await listOf(legacy.service, caller(() => true))).map(b => b.name)).toEqual(["Unified set"]);
   });
 
   it("keeps a child branch the caller can't read out of the list", async () => {
