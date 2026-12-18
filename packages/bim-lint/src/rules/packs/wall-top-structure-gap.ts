@@ -4,9 +4,7 @@ import {
   type BimElement, type UnitSystem, type Wall, type WallHeadStation,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import type { Aabb } from "../../geometry/convex";
-import { pointInPolygon } from "../../index-state";
-import { convexHull2 } from "../../shapes";
+import { verticalSpan, type Aabb } from "../../geometry/convex";
 import { clip, feet } from "../format";
 import type { LintElementKind, RuleContext, RuleDef } from "../registry";
 import { finePositiveLength, ROUND_OFF_MM } from "./junction-measurements";
@@ -42,8 +40,8 @@ function structureWords(el: BimElement): string {
 /**
  * A beam or precast tee over the station between the wall top and the
  * structure: the wall stands under the member, not short of the slab. Read
- * across the wall (axis and both faces) against each convex piece's plan hull,
- * so a tee's flange over its trough counts and a diagonal beam's box does not.
+ * each piece's vertical span at the axis and both faces. A sloping beam can
+ * occupy the slot at one station and leave it open at the next.
  */
 function underMember(ctx: RuleContext, wall: Wall, station: WallHeadStation): boolean {
   const across = station.probes;
@@ -60,15 +58,10 @@ function underMember(ctx: RuleContext, wall: Wall, station: WallHeadStation): bo
       if (beam?.kind !== "beam" || !phaseCoversOverlap(organizationOf(ctx.model), beam, wall, station.structure.element)) continue;
     } else if (body.linkedKind !== "beam") continue;
     for (const piece of body.pieces()) {
-      let zMin = Infinity;
-      let zMax = -Infinity;
-      for (const p of piece.points) {
-        zMin = Math.min(zMin, p.z);
-        zMax = Math.max(zMax, p.z);
+      for (const p of across) {
+        const span = verticalSpan(piece, p.x, p.y);
+        if (span && span.lo < high - ROUND_OFF_MM && span.hi > low + ROUND_OFF_MM) return true;
       }
-      if (zMin >= high || zMax <= low) continue;
-      const hull = convexHull2(piece.points);
-      if (hull.length >= 3 && across.some((p) => pointInPolygon(p.x, p.y, hull))) return true;
     }
   }
   return false;

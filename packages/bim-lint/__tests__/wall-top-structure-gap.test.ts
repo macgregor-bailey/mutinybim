@@ -143,6 +143,16 @@ describe("an unbound wall top short of the structure over it", () => {
     expect(check(crossing.head)).toHaveLength(1);
   });
 
+  it("finds the open half of the slot under a rising beam", () => {
+    const m = fixture();
+    // The underside rises from 9 to 7 inches below L2, crossing the slab underside at 10 ft.
+    m.ok({ type: "create_element", kind: "beam", elementId: "beam", levelId: "L2", placement: LINE,
+      size: { widthMm: 12 * IN, depthMm: 9 * IN }, endOffsetMm: 2 * IN });
+    const findings = check(m.head);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.at?.x_ft).toBeCloseTo(20 * 7 / 12, 4);
+  });
+
   it("measures against the same face a top bound to the structure runs to", () => {
     const m = fixture();
     const [station] = wallHeadStations(m.head, element(m.head, "wall") as never);
