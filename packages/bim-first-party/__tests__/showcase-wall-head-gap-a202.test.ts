@@ -43,11 +43,20 @@ describe("Showcase A-202: partition heads under the structure above", () => {
       expect(f.message).toMatch(new RegExp(`^Wall ${mark} stops 0'-${gapIn}" short of the underside of (slab S-1|roof R-1) over it`));
       expect(f.message).toContain("Attach its top to the structure above.");
     }
-    // The rest of the Showcase has one wall short of the structure over it: A-1077's partition left as drawn, 2 in.
-    // under its 8 in. slab on purpose (building.setWallTop raises the other two to the slab, and they are clear).
+    // A-1077 intentionally leaves one partition 2 in. short. On A-1097 both
+    // partitions are 10 ft tall. The 8 in. slab at 12 ft leaves a 16 in. slot
+    // above one partition. Its twin under the stair opening has no slab above.
     const elsewhere = found.filter((f) => f.rule === "wall-top-structure-gap" && !f.elementIds.some((id) => strip.has(id)));
-    expect(elsewhere.map((f) => [f.elementIds, f.severity])).toEqual([[["showcase-heads-as-drawn", "showcase-heads-slab-l2"], "warning"]]);
-    expect(elsewhere[0]!.message).toMatch(/^Wall showcase-heads-as-drawn stops 0'-2" short of the underside of slab showcase-heads-slab-l2 over it/);
+    expect(elsewhere).toHaveLength(2);
+    for (const [wallId, slabId, gap] of [
+      ["showcase-heads-as-drawn", "showcase-heads-slab-l2", "0'-2\""],
+      ["a1097-partition-under-floor", "a1097-floor-l2", "1'-4\""],
+    ] as const) {
+      const finding = elsewhere.find((f) => f.elementIds.includes(wallId));
+      expect(finding?.elementIds).toEqual([wallId, slabId].sort());
+      expect(finding?.severity).toBe("warning");
+      expect(finding?.message).toContain(`Wall ${wallId} stops ${gap} short of the underside of slab ${slabId} over it`);
+    }
   });
 
   it("keeps P-4 out because it is under the tee, not because its slot is out of range", () => {
