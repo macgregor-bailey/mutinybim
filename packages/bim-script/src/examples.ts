@@ -199,6 +199,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "verify-saved-edit",
+    title: "Verify a saved script edit",
+    builds: "Add a draft note on Showcase G-025 or a new exercise sheet. After approval, compare the saved revision with verification.evidence and inspect any mismatch or new findings.",
+    topics: ["verify saved edit", "post-apply verification", "readback", "preservation", "bim_apply_output"],
+  },
+  {
     name: "title-block-fit",
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
@@ -605,6 +611,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check terrain against an exterior wall",
     builds: "Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.",
     topics: ["civil", "terrain", "grading", "tin", "exterior wall", "junctions"],
+  },
+  {
+    name: "civil-spot-elevations",
+    title: "Spot elevations that build a TIN",
+    builds: "Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints their project elevations on a civil plan (C-111).",
+    topics: ["civil", "spot elevation", "grading", "tin", "top of curb", "survey", "site plan"],
   },
   {
     name: "concrete-foundation-design",
