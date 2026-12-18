@@ -11391,7 +11391,7 @@ export default defineScript({
 
 Ties three partitions to Level 2, 10 in. under it: reports the 2 in. slot under an 8 in. slab and the 10 in. slot under a flat roof, leaves the wall under a double tee alone, then attaches both tops to the structure above.
 
-Run it: `npm run example -- wall-top-structure-gap`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-top-structure-gap.ts`](../../packages/bim-script/examples/wall-top-structure-gap.ts).
+Run it: `npm run example -- wall-top-gap`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-top-gap.ts`](../../packages/bim-script/examples/wall-top-gap.ts).
 
 ```ts
 /**
@@ -11403,7 +11403,7 @@ Run it: `npm run example -- wall-top-structure-gap`, or paste it to an assistant
  * `wall-top-structure-gap`), a project allowance of 3 in. keeps only P-2, and
  * attaching both tops to the structure above clears them.
  *
- * Run locally with `npm run example -- wall-top-structure-gap`.
+ * Run locally with `npm run example -- wall-top-gap`.
  */
 import { building, checks, defineScript, units } from "@permitzip/bim-script";
 
