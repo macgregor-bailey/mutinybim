@@ -32,7 +32,9 @@ function at(m: ModelState, mark: string) {
   const host = m.elements[tap.host.segmentId];
   if (host?.kind !== "run_segment") throw new Error("Missing host");
   const port = partConnector(part, type, "neck")!;
-  expect(resolveFitting(null, tap)).toBeNull();
+  const system = m.elements[host.systemId];
+  if (system?.kind !== "mep_system") throw new Error("Missing air system");
+  expect(resolveFitting(system, tap)).toBeNull();
   expect(tap.ports[0]?.position).toEqual(port.position);
   expect(tap.ports[0]?.link).toEqual({ elementId: part.id, port: "neck" });
   expect(host.branches).toEqual([tap.id]);
