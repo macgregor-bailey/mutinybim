@@ -36,6 +36,7 @@ import WebSocket from "ws";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react/pure";
 import { JSDOM } from "jsdom";
 import { createElement } from "react";
+import { branchApprovalsOf } from "@permitzip/bim-kernel";
 import { confirmAddress, shareByInvitation } from "../__fixtures__/invitation";
 import { seedTeamShare } from "../__fixtures__/team-share";
 import { ApprovalNotices } from "../client/ApprovalNotices";
@@ -1176,6 +1177,36 @@ test("a deferred approval belongs to one exact selection preview and is marked a
   } finally { await client.close(); }
 }, 120_000);
 
+test("a reconnected assistant can discover and follow namespace pages or open the remaining topics (#1439)", async () => {
+  const access = await signInAssistant(await signUp("reference@example.com", "Reference Reader"));
+  const tool = "bim_script_reference";
+  const args = { namespace: "routes", search: "route a drain", target_add_ons: [] };
+  const first = await connect(access);
+  const page = await call(first, tool, args).finally(() => first.close());
+  expect(page.next_offset).toEqual(expect.any(Number));
+
+  const fresh = await connect(access);
+  try {
+    const { tools } = await fresh.listTools();
+    const schema = tools.find(t => t.name === tool)?.inputSchema;
+    expect(schema?.properties?.offset).toMatchObject({ type: "integer", minimum: 0 });
+    expect(schema?.required ?? []).not.toContain("offset");
+    const next = await call(fresh, tool, { ...args, offset: page.next_offset });
+    expect(next).toMatchObject({ namespace: args.namespace, search: args.search });
+    const names = (next.recipes as { name: string }[]).map(r => r.name);
+    expect(names).toContain("Grade a vent header back to its stack");
+
+    // A cached schema still exposes topic, so both clients can reach the same recipes.
+    expect(page.remaining_topics).toEqual(names);
+    expect(page.read_more).toContain("topic");
+    for (const topic of names) {
+      expect(await call(fresh, tool, { topic, target_add_ons: args.target_add_ons })).toMatchObject({
+        name: topic, kind: "recipe", example: expect.any(String),
+      });
+    }
+  } finally { await fresh.close(); }
+}, 120_000);
+
 test("concurrent first calls after a restart keep both tool families through the next restart", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");
   const access = await signInAssistant(sam);
@@ -1470,8 +1501,9 @@ test.each([
   const owner = await app!.db.userByEmail("sam@example.com");
   if (!owner) throw new Error("no model owner");
   const host = await app!.models.host(modelId);
-  // A person approves each step on a branch unless the owner opts in (#1402), so the branch apply waits for a person.
   const mainBefore = await host.main.sequencer.head();
+  // A new model requires review until its owner explicitly opts out.
+  expect(branchApprovalsOf(mainBefore.settings)).toBe("each_step");
   const branch = await host.registry.create({ baseModelId: modelId, name: "Option A", baseRevision: mainBefore.revision, createdBy: owner.id });
   const other = await host.registry.create({ baseModelId: modelId, name: "Option B", baseRevision: mainBefore.revision, createdBy: owner.id });
   const branchHead = (requested: string) => app!.models.headFor(modelId, requested);
@@ -1664,6 +1696,45 @@ function openMain(author: string, baseId: string, principal: { id: string; displ
     },
   });
 }
+
+test("hosted merge proposals direct the person to the editor before offering approval", async () => {
+  const email = "proposal-author@example.test";
+  const author = await signUp(email, "Proposal author");
+  const baseId = await makeModel(author, "Workshop");
+  const principal = await app!.db.userByEmail(email);
+  if (!principal) throw new Error("No signed-in owner");
+  const main = await openMain(author, baseId, principal);
+  const copy = await main.lineageRequest({ type: "lineage_create", name: "Option A", role: "private_option" }).finally(() => main.close());
+  if (copy.type !== "lineage_saved") throw new Error("No copy");
+  const modelId = `${baseId}~${copy.lineage.id}`;
+  const client = await connect(await signInAssistant(author));
+  try {
+    const before = await app!.models.head(baseId);
+    const option = await app!.models.headFor(baseId, modelId);
+    const run = (body: string) => call(client, "bim_run_script", {
+      project_id: HOSTED_PROJECT_ID, model_id: modelId,
+      script: { reads: {}, source: `import { defineScript, branches } from "@permitzip/bim-script";
+        export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ${body} } });` },
+    });
+    const read = await run('ctx.report("Branch", branches.current(ctx)); ctx.report("Branches", branches.list(ctx));');
+    expect(read).toMatchObject({ status: "reported", report: [{ value: { name: "Option A", id: copy.lineage.id } }, { value: expect.any(Array) }] });
+    // This assistant cannot read the browser's decision store. Missing data must not mean "no proposals".
+    const report = read.report as [{ value: unknown }, { value: { id: string }[] }];
+    expect(report[0].value).not.toHaveProperty("proposal");
+    const listed = report[1].value.find(b => b.id === copy.lineage.id);
+    expect(listed).toBeDefined();
+    expect(listed).not.toHaveProperty("proposal");
+    const proposal = await run('branches.proposeMerge(ctx, { summary: "Ready for review" });');
+    expect(proposal).toMatchObject({
+      status: "has_issues", kind: "branch_action", branch_action: { action: "propose_merge" },
+      message: "No proposal was submitted. An editor with access to both copies can open “Option A” and choose “Propose merge to Main” in the branch header.", nothing_changed: true,
+    });
+    expect(proposal.apply_with).toBeUndefined();
+    expect(proposal.proposal_id).toBeUndefined();
+    expect(await app!.models.head(baseId)).toEqual(before);
+    expect(await app!.models.headFor(baseId, modelId)).toEqual(option);
+  } finally { await client.close(); }
+}, 60_000);
 
 test("CLI saves only to the approved copy or explicitly authorized Main", async () => {
   const email = "cli@example.test";
