@@ -14,7 +14,7 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
-import { compactNamespaceHints, compactReferenceHints, compactTaskHints, withExampleTitles } from "../src/scripts/example-index";
+import { compactNamespaceHints, compactReferenceHints, compactTaskHints, exampleIndex, FEATURED_EXAMPLES, fitReferenceIndex } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -304,29 +304,31 @@ describe("script-sent-once", () => {
     await c.close();
   });
 
-  it("reserves every example name before adding complete titles that fit the serialized response", () => {
-    const input = { examples: ["one", "two", "last-key"], tasks: { sample: "read" } };
-    const titles = ['Long "quoted" title', "OK", "Last key"];
-    const size = JSON.stringify(input).length;
-    expect(withExampleTitles(input, titles, size + 5).examples).toEqual(["one", "two: OK", "last-key"]);
-    expect(withExampleTitles(input, titles, size + 4).examples).toEqual(input.examples);
-    const full = withExampleTitles(input, titles);
-    expect(full.examples).toEqual(['one: Long "quoted" title', "two: OK", "last-key"]);
-    expect(withExampleTitles(input, titles, JSON.stringify(full).length).examples[1]).toBe("two");
+  it("points to the example catalog with an entry whose size does not grow with it", () => {
+    const current = exampleIndex(KIT_EXAMPLES);
+    expect(current).toMatchObject({ count: KIT_EXAMPLES.length, open: expect.stringContaining("{example:"), find: expect.stringContaining("{search:") });
+    // Every featured name is a real example, so a rename can't drop one quietly.
+    expect(current.featured.map((row) => row.split(": ", 1)[0])).toEqual([...FEATURED_EXAMPLES]);
+    for (const name of FEATURED_EXAMPLES) expect(KIT_EXAMPLES.some((x) => x.name === name)).toBe(true);
+    // Adding examples, even many with long titles, changes only the count.
+    const added = Array.from({ length: 40 }, (_, i) => ({ name: `new-example-${i}`, title: `A new example with a long title, number ${i}` }));
+    const grown = exampleIndex([...KIT_EXAMPLES, ...added]);
+    const digits = String(grown.count).length - String(current.count).length;
+    expect(JSON.stringify(grown).length).toBe(JSON.stringify(current).length + digits);
+    expect(JSON.stringify(grown)).not.toContain("new-example");
+    // A featured name missing from the catalog is skipped, never listed.
+    expect(exampleIndex([{ name: "one", title: "One" }], ["one", "gone"]).featured).toEqual(["one"]);
+    expect(exampleIndex([{ name: "one", title: 'A "quoted" title' }], ["one"]).featured).toEqual(['one: A "quoted" title']);
   });
 
-  it("shortens hints only when the lookup keys alone exhaust the serialized budget", () => {
-    const input = { examples: ["one", "two"], tasks: { room: "Room layout" }, kit: ["routes (2): pipe"],
+  it("shortens hints only when the whole index reaches the serialized budget", () => {
+    const input = { examples: exampleIndex([]), tasks: { room: "Room layout" }, kit: ["routes (2): pipe"],
       module: "Detailed defineScript example", send_once: 'script_id and replace; topic:"Sending scripts"' };
     const compact = (index: typeof input) => ({ ...index, module: "defineScript", send_once: "script_id" });
     const size = JSON.stringify(input).length;
-    expect(withExampleTitles(input, [], size + 1, compact)).toEqual(input);
-    const reduced = withExampleTitles(input, [], size, compact);
-    expect(reduced).toEqual(compact(input));
-    const budget = JSON.stringify(reduced).length + JSON.stringify('A "title"').length + 1;
-    const result = withExampleTitles(input, ['A "title"', "Longer title"], budget, compact);
-    expect(result).toEqual({ ...reduced, examples: ['one: A "title"', "two"] });
-    expect(JSON.stringify(result).length).toBe(budget - 1);
+    expect(fitReferenceIndex(input, compact, size + 1)).toBe(input);
+    expect(fitReferenceIndex(input, compact, size)).toEqual(compact(input));
+    expect(fitReferenceIndex(input, undefined, size)).toBe(input);
   });
 
   it("budgets whole namespace hints after preserving top-level functions and all keys", () => {
@@ -400,7 +402,10 @@ describe("script-sent-once", () => {
       const index = await c.call("bim_script_reference", {});
       expect(JSON.stringify(index).length).toBeLessThan(7_000);
       expect(index.script_machine).toMatchObject({ ready: false, message: expect.stringContaining("--no-scripts") });
-      expect((index.examples as string[]).map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
+      expect(index.examples).toMatchObject({ count: KIT_EXAMPLES.length, featured: expect.arrayContaining(["small-office"]) });
+      // The index names a few examples; an unknown name lists them all.
+      const all = await c.call("bim_script_reference", { example: "<name>" });
+      expect(all.examples).toEqual(KIT_EXAMPLES.map(({ name }) => name));
       const tasks = index.tasks as Record<string, string>;
       const recipes = Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name]));
       expect(Object.keys(tasks)).toEqual(Object.keys(recipes));
@@ -426,16 +431,19 @@ describe("script-sent-once", () => {
       expect(index.tasks).toHaveProperty(task, name);
       expect(await c.call("bim_script_reference", { topic: task })).toMatchObject({ name });
     }
-    const examples = index.examples as string[];
-    expect(examples.map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
-    expect(examples).toContain("rooftop-unit");
-    for (const [i, { name, title }] of KIT_EXAMPLES.entries()) {
-      const row = examples[i];
-      if (row !== name) expect(row).toBe(`${name}: ${title}`);
-      else if (title.toLowerCase() !== name.split("-").join(" ")) {
-        expect(JSON.stringify(index).length + JSON.stringify(title).length).toBeGreaterThanOrEqual(7_000);
-        expect(await c.call("bim_script_reference", { example: name })).toMatchObject({ example: name, title });
-      }
+    // The index carries a pointer, not the catalog, so a new example doesn't spend its budget.
+    const examples = index.examples as { count: number; featured: string[] };
+    expect(examples.count).toBe(KIT_EXAMPLES.length);
+    expect(examples.featured).toContain("rooftop-unit");
+    expect(JSON.stringify(index)).not.toContain("swap-terminal-neck-size");
+    // Every example stays reachable by name, and by search on its title.
+    for (const { name, title } of KIT_EXAMPLES) {
+      expect(await c.call("bim_script_reference", { example: name })).toMatchObject({ example: name, title });
+    }
+    for (const row of examples.featured) {
+      const [name = "", title] = row.split(": ");
+      const hits = (await c.call("bim_script_reference", { search: title ?? name.split("-").join(" ") })).hits;
+      expect(hits).toContainEqual(expect.objectContaining({ kind: "example", name }));
     }
     // Both examples arrived independently. Each must remain discoverable after compacting topic hints.
     for (const name of ["linked-wall-receptacle", "opening-effective-sill"]) {

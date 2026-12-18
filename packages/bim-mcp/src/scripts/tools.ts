@@ -1,4 +1,4 @@
-import { compactReferenceHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
+import { compactReferenceHints, exampleIndex, fitReferenceIndex, REFERENCE_INDEX_LIMIT } from "./example-index";
 import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -1907,7 +1907,7 @@ function optInHint(): { readonly opt_in_add_ons?: string; readonly carried_add_o
 
 const referenceIndex = (keepsScripts: boolean, kit: string[], recipes: ReturnType<typeof allKitRecipes>, reads = scriptAddOnReads()) => ({
   start_here: '{example:"<name>"}',
-  examples: KIT_EXAMPLES.map(({ name }) => name),
+  examples: exampleIndex(KIT_EXAMPLES),
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
   read_more: "stage|namespace(+search)|search|topic|command",
@@ -2471,10 +2471,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (result) return result;
           const catalog = kitNamespaceCatalog(1);
           const recipes = allKitRecipes();
-          return json(withExampleTitles({
+          return json(fitReferenceIndex({
             script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
             ...referenceIndex(helpers.previews !== undefined, catalog.map(formatKitNamespaceLine), recipes),
-          }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => {
+          }, (index) => {
             return compactReferenceHints({
               ...index,
               module: "@permitzip/bim-script: defineScript",

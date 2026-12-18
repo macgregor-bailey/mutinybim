@@ -1,28 +1,35 @@
 export const REFERENCE_INDEX_LIMIT = 7000;
 
-/** Keep every lookup key. Spend the remaining space on whole titles in catalog
- * order. Full titles and source stay available through search and example lookup. */
-export function withExampleTitles<T extends { examples: string[] }>(
-  index: T, titles: readonly string[], limit = REFERENCE_INDEX_LIMIT,
-  compactHints?: (index: T) => T,
-): T {
-  let space = limit - 1 - JSON.stringify(index).length;
-  // A growing catalog can fill the response before a single title is added.
-  // Only then use shorter instructions, and remeasure the whole JSON payload.
-  if (space < 0 && compactHints) {
-    index = compactHints(index);
-    space = limit - 1 - JSON.stringify(index).length;
-  }
-  const examples = index.examples.map((name, i) => {
-    const title = titles[i];
-    if (!title || name.replaceAll("-", " ").toLowerCase() === title.toLowerCase()) return name;
-    // Count escaped quotes, newlines and backslashes as sent over MCP.
-    const extra = JSON.stringify(title).length; // two JSON quotes replaced by ": "
-    if (extra > space) return name;
-    space -= extra;
-    return `${name}: ${title}`;
-  });
-  return { ...index, examples };
+/** A few examples across trades, shown with their titles in the index. Every
+ * other example is reached by search, by name or from a recipe or stage. */
+export const FEATURED_EXAMPLES = [
+  "small-office", "rooftop-unit", "plumbing-riser", "electrical-room",
+  "mechanical-details", "wall-junctions", "concrete-foundation-design", "civil-site",
+] as const;
+
+/** The index's pointer to the example catalog. Its size does not grow with the
+ * catalog: it carries the count, how to open or find an example, and the
+ * featured few. Full titles, topics and source stay with search and lookup. */
+export function exampleIndex(
+  examples: readonly { readonly name: string; readonly title: string }[],
+  featured: readonly string[] = FEATURED_EXAMPLES,
+) {
+  const titles = new Map(examples.map(({ name, title }) => [name, title]));
+  return {
+    count: examples.length,
+    open: '{example:"<name>"} gives source; an unknown name lists every name',
+    find: '{search:"<words>"} matches titles and topics',
+    featured: featured.flatMap((name) => {
+      const title = titles.get(name);
+      if (title === undefined) return [];
+      return [name.replaceAll("-", " ").toLowerCase() === title.toLowerCase() ? name : `${name}: ${title}`];
+    }),
+  };
+}
+
+/** Shorten hints only when the whole index would reach the limit. */
+export function fitReferenceIndex<T>(index: T, compactHints?: (index: T) => T, limit = REFERENCE_INDEX_LIMIT): T {
+  return JSON.stringify(index).length < limit || !compactHints ? index : compactHints(index);
 }
 
 /** The tasks map holds topic lookup strings. A value may be the recipe's name

@@ -145,7 +145,8 @@ describe("reference-did-you-mean", () => {
       const standard = await reference({});
       for (const reply of [enabled, unavailable, disabled, standard, await reference({}, false), await reference({}, "off")]) {
         expect(JSON.stringify(reply).length).toBeLessThan(7_000);
-        expect((reply.examples as string[]).map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
+        // The index points to the catalog by count; it doesn't list every name.
+        expect(reply.examples).toMatchObject({ count: KIT_EXAMPLES.length, featured: expect.arrayContaining(["small-office"]) });
         const tasks = reply.tasks as Record<string, string>;
         expect(Object.keys(tasks)).toEqual(Object.keys(recipes));
         for (const [task, topic] of Object.entries(tasks)) {
