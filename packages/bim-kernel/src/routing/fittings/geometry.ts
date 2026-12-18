@@ -1,3 +1,4 @@
+import { isFaceConnection } from "../topology";
 import { asElementId, type BimElement } from "../../types";
 import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
 import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
@@ -735,6 +736,8 @@ export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
 }
 
 function buildFittingBody(elements: Elements, f: RunFitting): FittingBody {
+  // The part supplies its own collar or saddle right up to the skin.
+  if (isFaceConnection(elements, f)) return emptyBody(f, null);
   const rf = resolveFitting(systemOf(elements, f), f);
   if (!rf) return emptyBody(f, null);
   if (rf.family.geometry === "pipe_fitting") return pipeFittingBody(elements, f, rf);
