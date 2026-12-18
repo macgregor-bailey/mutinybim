@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command } from "@permitzip/bim-kernel";
+import { lengthLabelText, type Command, type LengthLabel } from "@permitzip/bim-kernel";
 import { showcasePrecastBeam } from "./showcase-precast";
 
 /**
@@ -29,6 +29,7 @@ const LENGTH_FT = 12;
 const PARTITION = Math.round(4.875 * IN);
 const SLAB = Math.round(8 * IN);
 const ROOF = Math.round(10 * IN);
+const LOW_WALL = Math.round(42 * IN);
 const TOPPING = Math.round(3 * IN);
 const TEE_DEPTH_IN = 34;
 const BEARING_WALL = Math.round(8 * IN);
@@ -76,6 +77,15 @@ export function showcaseWallHeadGap(): readonly Command[] {
   const planId = "view-a202-plan";
   const sectionId = "view-a202-section";
   const sheetId = WALL_HEAD_GAP_SHEET;
+  // Measured captions follow the model's display units, including after a
+  // saved unit change. Use the same rounded dimensions as the geometry.
+  const caption = (key: string, y: number, prefix: string, mm?: number, suffix = ""): Command => {
+    const label: LengthLabel | undefined = mm === undefined ? undefined : { kind: "length", prefix, mm, suffix, units: "imperial" };
+    return {
+      type: "add_drawing_item", itemId: `note-a202-${key}`, ownerId: sheetId, shape: "text", points: [{ x: 450, y }], textSize: 3,
+      ...(label ? { text: lengthLabelText(label), lengthLabel: label } : { text: prefix }),
+    };
+  };
   const groupId = WALL_HEAD_GAP_GROUP;
   const members = [...Object.values(w), ...Object.values(ids.bearing), ids.slab, ids.shaftSlab, ids.roof, ids.topping, ids.tee];
   return [
@@ -92,7 +102,7 @@ export function showcaseWallHeadGap(): readonly Command[] {
     },
     partition("P-1", 0, tied),
     partition("P-2", 4, { topSurface: { to: "structure" } }),
-    partition("P-6", 8, { heightMm: Math.round(42 * IN) }),
+    partition("P-6", 8, { heightMm: LOW_WALL }),
     partition("P-3", 16, tied),
     partition("P-4", teeX, tied),
     partition("P-5", 40, tied),
@@ -116,18 +126,24 @@ export function showcaseWallHeadGap(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a202-section", sheetId, viewId: sectionId, center: { x: 250, y: 170 } },
     { type: "place_viewport", viewportId: "vp-a202-plan", sheetId, viewId: planId, center: { x: 250, y: 420 } },
     {
-      type: "create_text_note", itemId: "note-a202-heads", ownerId: sheetId, at: { x: 450, y: 80 }, width: 300, textSize: 2.4,
+      type: "create_text_note", itemId: "note-a202-heads", ownerId: sheetId, at: { x: 450, y: 80 }, width: 300, textSize: 3,
       paragraphs: [
-        { runs: [{ text: "PARTITION HEADS UNDER THE STRUCTURE ABOVE", bold: true }] },
-        { runs: [{ text: "P-1 TO P-6: 4 7/8\" PARTITIONS ON LEVEL 1. LEVEL 2 IS 12'-0\" ABOVE: AN 8\" SLAB, A 10\" FLAT ROOF BUILT UP FROM LEVEL 2, A 12DT34 TEE UNDER A 3\" TOPPING, AND A SLAB WITH A SHAFT OPENING." }] },
-        { runs: [{ text: "JUNCTION CHECK (checks.clashes, JUNCTIONS: wall-top-structure-gap): A WALL WHOSE TOP IS NOT ATTACHED TO A SURFACE, STOPPING MORE THAN 1/2\" AND UP TO 2'-0\" UNDER THE SLAB OR FLAT ROOF OVER IT.", bold: true }] },
-        { runs: [{ text: "P-1, TOP 10\" UNDER LEVEL 2: 2\" SHORT OF SLAB S-1. WARNING." }] },
-        { runs: [{ text: "P-2, TOP ATTACHED TO THE STRUCTURE ABOVE: MEETS SLAB S-1. CLEAR." }] },
-        { runs: [{ text: "P-3, TOP 10\" UNDER LEVEL 2: 10\" SHORT OF ROOF R-1. WARNING." }] },
-        { runs: [{ text: "P-4, TOP 10\" UNDER LEVEL 2: UNDER THE TEE'S FLANGE, NOT SHORT OF THE TOPPING. CLEAR." }] },
-        { runs: [{ text: "P-5, TOP 10\" UNDER LEVEL 2: UNDER THE SHAFT OPENING IN SLAB S-3, NOTHING OVER IT. CLEAR." }] },
-        { runs: [{ text: "P-6, 3'-6\" PONY WALL: MORE THAN 2'-0\" UNDER SLAB S-1, A DELIBERATE LOW WALL. CLEAR." }] },
-        { runs: [{ text: "FIX: ATTACH THE TOP TO THE STRUCTURE ABOVE, AS P-2. THE wall-top-structure-gap SCRIPT EXAMPLE RUNS THE SAME CHECK; min_gap_in AND max_gap_in SET ITS RANGE." }] },
+        { runs: [{ text: "PARTITION HEADS UNDER THE STRUCTURE ABOVE", bold: true, size: 4.5 }] },
+        { runs: [{ text: "Read the six partitions from left to right in section. P-1 and P-3 stop short of the structure above. Review the intended joint before attaching either wall." }] },
+      ],
+    },
+    caption("p1", 116, "P-1   WARNING   ", -tied.topOffsetMm - SLAB, " SHORT OF SLAB S-1. CHECK THE WALL HEAD."),
+    caption("p2", 128, "P-2   TOP ATTACHED TO THE UNDERSIDE OF SLAB S-1."),
+    caption("p6", 140, "P-6   LOW WALL   ", LOW_WALL, " HIGH. GAP EXCEEDS THE CHECK RANGE."),
+    caption("p3", 152, "P-3   WARNING   ", -tied.topOffsetMm, " SHORT OF ROOF R-1. CHECK THE WALL HEAD."),
+    caption("p4", 164, "P-4   UNDER THE TEE'S FLANGE. THE TOPPING IS NOT THE NEXT SURFACE."),
+    caption("p5", 176, "P-5   BELOW THE SHAFT OPENING IN SLAB S-3. NO SLAB OVERHEAD."),
+    {
+      type: "create_text_note", itemId: "note-a202-method", ownerId: sheetId, at: { x: 450, y: 198 }, width: 250, textSize: 2.8,
+      paragraphs: [
+        { runs: [{ text: "COORDINATION CHECK", bold: true }] },
+        { runs: [{ text: "The wall-top-structure-gap rule checks unattached tops against flat slabs and roofs. Set the project fit-up allowance and low-wall limit with min_gap_in and max_gap_in. These limits are project settings." }] },
+        { runs: [{ text: "The BIMScript example wall-top-structure-gap runs checks.clashes for junctions, then attaches two wall tops as shown at P-2." }] },
       ],
     },
   ];

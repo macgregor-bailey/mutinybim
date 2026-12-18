@@ -9,9 +9,9 @@
  * reported. The sheet prints the section, the plan and the result.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { buildSheetSceneFor, sceneToSvg, sheetProof, wallHeadStations, type Wall } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, lengthText, sceneToSvg, sheetProof, wallHeadStations, type Wall } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { WALL_HEAD_GAP_FINDINGS, WALL_HEAD_GAP_IDS, WALL_HEAD_GAP_SHEET } from "../src/seed/showcase-wall-head-gap";
 
 const IN = 25.4;
@@ -63,13 +63,15 @@ describe("Showcase A-202: partition heads under the structure above", () => {
     expect(wall("P-2").placement).toMatchObject({ topSurface: { to: "structure" } });
   });
 
-  it("prints the section, the plan and the result on A-202", () => {
-    const svg = sceneToSvg(buildSheetSceneFor(model, WALL_HEAD_GAP_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ").replace(/&quot;/g, '"');
+  it.each(["imperial", "metric"] as const)("prints the measured A-202 gaps and low wall in %s after a unit switch", (units) => {
+    const switched = showcaseInUnits(model, units);
+    const svg = sceneToSvg(buildSheetSceneFor(switched, WALL_HEAD_GAP_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ").replace(/&quot;/g, '"');
     expect(svg).toContain("PARTITION HEADS UNDER THE STRUCTURE ABOVE");
-    expect(svg).toContain("2\" SHORT OF SLAB S-1. WARNING.");
-    expect(svg).toContain("10\" SHORT OF ROOF R-1. WARNING.");
+    expect(svg).toContain(`${lengthText(51, units)} SHORT OF SLAB S-1`);
+    expect(svg).toContain(`${lengthText(254, units)} SHORT OF ROOF R-1`);
+    expect(svg).toContain(`${lengthText(1067, units)} HIGH`);
     expect(svg).toContain("UNDER THE TEE'S FLANGE");
-    const proof = sheetProof(model, WALL_HEAD_GAP_SHEET, { projectName: "Showcase" });
+    const proof = sheetProof(switched, WALL_HEAD_GAP_SHEET, { projectName: "Showcase" });
     expect(proof.counts).toMatchObject({ unit_leak: 0, collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
   });
 });
