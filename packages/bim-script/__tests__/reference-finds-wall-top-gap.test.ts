@@ -21,7 +21,7 @@ describe("reference finds the wall top short of the structure above", () => {
   ])("%s leads to checks.clashes and the worked example", (query) => {
     const hits = searchReference(query, 5).map((h) => `${h.kind}:${h.name}`);
     expect(hits[0]).toBe("function:checks.clashes");
-    expect(hits.slice(0, 3)).toContain("example:wall-top-gap");
+    expect(hits.slice(0, 3)).toContain("example:wall-top-structure-gap");
     const clashes = searchReference(query, 1)[0];
     expect(clashes && "summary" in clashes ? clashes.summary : "").toContain("wall-top-structure-gap");
   });

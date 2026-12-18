@@ -127,7 +127,7 @@ export function showcaseWallHeadGap(): readonly Command[] {
         { runs: [{ text: "P-4, TOP 10\" UNDER LEVEL 2: UNDER THE TEE'S FLANGE, NOT SHORT OF THE TOPPING. CLEAR." }] },
         { runs: [{ text: "P-5, TOP 10\" UNDER LEVEL 2: UNDER THE SHAFT OPENING IN SLAB S-3, NOTHING OVER IT. CLEAR." }] },
         { runs: [{ text: "P-6, 3'-6\" PONY WALL: MORE THAN 2'-0\" UNDER SLAB S-1, A DELIBERATE LOW WALL. CLEAR." }] },
-        { runs: [{ text: "FIX: ATTACH THE TOP TO THE STRUCTURE ABOVE, AS P-2. THE wall-top-gap SCRIPT EXAMPLE RUNS THE SAME CHECK; min_gap_in AND max_gap_in SET ITS RANGE." }] },
+        { runs: [{ text: "FIX: ATTACH THE TOP TO THE STRUCTURE ABOVE, AS P-2. THE wall-top-structure-gap SCRIPT EXAMPLE RUNS THE SAME CHECK; min_gap_in AND max_gap_in SET ITS RANGE." }] },
       ],
     },
   ];

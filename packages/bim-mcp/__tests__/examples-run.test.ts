@@ -559,8 +559,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(model.elements["slab-head-slab-level"]).toMatchObject({ elevationMm: 4000 });
   }, 120_000);
 
-  it("wall-top-gap reports the slots under the slab and the roof, not the wall under the tee, and clears them by attaching the tops", async () => {
-    const { model, report } = await run("wall-top-gap");
+  it("wall-top-structure-gap reports the slots under the slab and the roof, not the wall under the tee, and clears them by attaching the tops", async () => {
+    const { model, report } = await run("wall-top-structure-gap");
     const rule = "wall-top-structure-gap";
     expect(report).toEqual([
       { label: "Before: tops tied to Level 2", value: expect.objectContaining({ total: 2, by_rule: { [rule]: 2 } }) },

@@ -7,7 +7,7 @@
  * `wall-top-structure-gap`), a project allowance of 3 in. keeps only P-2, and
  * attaching both tops to the structure above clears them.
  *
- * Run locally with `npm run example -- wall-top-gap`.
+ * Run locally with `npm run example -- wall-top-structure-gap`.
  */
 import { building, checks, defineScript, units } from "@permitzip/bim-script";
 
